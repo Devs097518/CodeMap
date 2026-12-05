@@ -19,8 +19,11 @@ const semAcento = (s: string) =>
 const progressoDe = (r: RoadmapComProgresso) =>
   Math.min(100, Math.max(0, Math.round(Number(r.progresso_percentual) || 0)));
 
-// A descrição é opcional: sem ela, os cards mostram a categoria
-const descricaoDe = (r: RoadmapComProgresso) => (r.descricao && r.descricao.trim() ? r.descricao : null);
+// Grade dos cards de roadmap: até 3 por linha (conforme a largura disponível),
+// todos com a mesma largura e a mesma altura. Nenhum texto é cortado: um título
+// longo quebra em mais linhas e os cards da mesma grade crescem juntos.
+const GRADE_ROADMAPS =
+  "grid auto-rows-fr grid-cols-[repeat(auto-fill,minmax(min(100%,15rem),1fr))] gap-4";
 
 // Cada categoria recebe sempre a mesma cor
 const PALETA = [
@@ -145,13 +148,6 @@ const IconCap = ({ className }: IconeProps) => (
   </Icone>
 );
 
-const IconArrow = ({ className }: IconeProps) => (
-  <Icone className={className}>
-    <path d="M5 12h14" />
-    <path d="m12 5 7 7-7 7" />
-  </Icone>
-);
-
 const IconCheck = ({ className }: IconeProps) => (
   <Icone className={className}>
     <path d="M20 6 9 17l-5-5" />
@@ -256,26 +252,26 @@ function IconeRoadmap({
   titulo: string;
   categoria: string;
   cor: Cor;
-  grande?: boolean;
+  grande?: boolean; // versão sólida, usada no card em destaque
 }) {
   const tipo = tipoDeIcone(titulo, categoria);
-  const tamanhoIcone = grande ? "h-8 w-8" : "h-6 w-6";
 
   return (
     <div
-      className={`flex shrink-0 items-center justify-center rounded-2xl ${
-        grande ? `h-16 w-16 ${cor.solid}` : `h-12 w-12 ${cor.bg} ${cor.fg}`
+      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+        grande ? cor.solid : `${cor.bg} ${cor.fg}`
       }`}
     >
-      {tipo === "js" && <span className={grande ? "text-xl font-extrabold" : "text-base font-extrabold"}>JS</span>}
-      {tipo === "seguranca" && <IconShield className={tamanhoIcone} />}
-      {tipo === "banco" && <IconDatabase className={tamanhoIcone} />}
-      {tipo === "codigo" && <IconCode className={tamanhoIcone} />}
-      {tipo === "livro" && <IconBook className={tamanhoIcone} />}
+      {tipo === "js" && <span className="text-sm font-extrabold">JS</span>}
+      {tipo === "seguranca" && <IconShield className="h-5 w-5" />}
+      {tipo === "banco" && <IconDatabase className="h-5 w-5" />}
+      {tipo === "codigo" && <IconCode className="h-5 w-5" />}
+      {tipo === "livro" && <IconBook className="h-5 w-5" />}
     </div>
   );
 }
 
+// Título das três seções principais: forte e com linha de base, para organizar a página
 function SecaoTitulo({
   icone,
   titulo,
@@ -288,14 +284,14 @@ function SecaoTitulo({
   contador?: string;
 }) {
   return (
-    <div className="mb-4 flex items-start justify-between gap-3">
-      <div className="flex items-center gap-3">
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-50 text-indigo-700">
+    <div className="mb-5 flex items-start justify-between gap-3 border-b border-gray-200 pb-4">
+      <div className="flex items-center gap-3.5">
+        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700">
           {icone}
         </span>
         <div>
-          <h2 className="text-xl font-bold leading-tight text-gray-900">{titulo}</h2>
-          <p className="text-sm text-gray-500">{subtitulo}</p>
+          <h2 className="text-2xl font-bold leading-tight text-gray-900">{titulo}</h2>
+          <p className="mt-0.5 text-sm text-gray-600">{subtitulo}</p>
         </div>
       </div>
       {contador && (
@@ -303,6 +299,33 @@ function SecaoTitulo({
           {contador}
         </span>
       )}
+    </div>
+  );
+}
+
+// Mini seção de uma categoria dentro de "Roadmaps disponíveis"
+function GrupoCategoria({
+  nome,
+  cor,
+  quantidade,
+  children,
+}: {
+  nome: string;
+  cor: Cor;
+  quantidade: number;
+  children: ReactNode;
+}) {
+  return (
+    <div>
+      <div className="mb-3 flex items-center gap-2.5">
+        <span className={`h-2.5 w-2.5 shrink-0 rounded-full ${cor.solid.split(" ")[0]}`} aria-hidden="true" />
+        <h3 className="text-base font-semibold text-gray-800">{nome}</h3>
+        <span className="text-xs text-gray-500">
+          {quantidade} {quantidade === 1 ? "roadmap" : "roadmaps"}
+        </span>
+        <span className="h-px flex-1 bg-gray-200" aria-hidden="true" />
+      </div>
+      {children}
     </div>
   );
 }
@@ -334,6 +357,7 @@ function CardLateral({
 
 // ---------------------------------------------------------------------------
 // Cards de roadmap (coluna esquerda)
+// Três níveis de atenção: em andamento (destaque), disponível (neutro), concluído (discreto)
 // ---------------------------------------------------------------------------
 
 function CardEmAndamento({
@@ -348,33 +372,26 @@ function CardEmAndamento({
   const p = progressoDe(roadmap);
 
   return (
-    <div className="flex items-center gap-3 overflow-hidden rounded-2xl border border-indigo-100 bg-gradient-to-r from-indigo-50/70 to-white p-3 transition-all duration-150 hover:border-indigo-300 hover:shadow-md sm:gap-5 sm:p-5">
-      <Link
-        href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
-        className="group relative flex min-w-0 flex-1 items-center gap-5"
-      >
-        <span className="absolute inset-y-0 -left-3 w-1 bg-indigo-500 sm:-left-5" aria-hidden="true" />
-
+    <Link
+      href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
+      className="group flex h-full flex-col rounded-2xl border border-l-4 border-indigo-200 border-l-indigo-500 bg-gradient-to-br from-indigo-50/80 to-white p-4 transition-all duration-150 hover:border-indigo-400 hover:border-l-indigo-600 hover:shadow-md"
+    >
+      <div className="flex items-center gap-3">
         <IconeRoadmap titulo={roadmap.titulo} categoria={categoriaNome} cor={cor} grande />
+        <p className="min-w-0 flex-1 break-words text-base font-semibold leading-snug text-gray-900">
+          {roadmap.titulo}
+        </p>
+      </div>
 
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-lg font-semibold text-gray-900">{roadmap.titulo}</p>
-          <p className="mt-0.5 line-clamp-2 text-sm text-gray-500">
-            {descricaoDe(roadmap) ?? categoriaNome}
-          </p>
-          <Barra valor={p} className="mt-3 h-2.5" />
-          <p className="mt-1 text-xs text-gray-600">{p}% concluído</p>
-        </div>
-
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-indigo-100 text-indigo-700 transition-transform group-hover:translate-x-0.5">
-          <IconArrow />
-        </span>
-      </Link>
-    </div>
+      <div className="mt-auto pt-4">
+        <Barra valor={p} className="h-2" />
+        <p className="mt-1 text-xs font-medium text-gray-700">{p}% concluído</p>
+      </div>
+    </Link>
   );
 }
 
-function LinhaDisponivel({
+function CardDisponivel({
   roadmap,
   categoriaNome,
   cor,
@@ -384,57 +401,29 @@ function LinhaDisponivel({
   cor: Cor;
 }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4 transition-all duration-150 hover:border-indigo-300 hover:shadow-md">
-      <Link
-        href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
-        className="group flex min-w-0 flex-1 items-center gap-4"
-      >
-        <IconeRoadmap titulo={roadmap.titulo} categoria={categoriaNome} cor={cor} />
-
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2">
-            <p className="truncate font-semibold text-gray-900">{roadmap.titulo}</p>
-            <span className={`hidden shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium sm:inline ${cor.bg} ${cor.fg}`}>
-              {categoriaNome}
-            </span>
-          </div>
-          <p className="mt-0.5 line-clamp-1 text-sm text-gray-500">
-            {descricaoDe(roadmap) ?? `Trilha de ${categoriaNome}`}
-          </p>
-          <Barra valor={0} className="mt-2 h-1.5 max-w-sm" />
-          <p className="mt-1 text-xs text-gray-500">0% concluído</p>
-        </div>
-
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-600 transition-all group-hover:translate-x-0.5 group-hover:bg-indigo-100 group-hover:text-indigo-700">
-          <IconArrow className="h-4 w-4" />
-        </span>
-      </Link>
-    </div>
+    <Link
+      href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
+      className="flex h-full items-center gap-3 rounded-2xl border border-gray-200 bg-white p-4 transition-all duration-150 hover:border-indigo-300 hover:shadow-md"
+    >
+      <IconeRoadmap titulo={roadmap.titulo} categoria={categoriaNome} cor={cor} />
+      <p className="min-w-0 flex-1 break-words font-semibold leading-snug text-gray-900">{roadmap.titulo}</p>
+    </Link>
   );
 }
 
-function LinhaConcluida({
-  roadmap,
-  categoriaNome,
-}: {
-  roadmap: RoadmapComProgresso;
-  categoriaNome: string;
-}) {
+function CardConcluido({ roadmap }: { roadmap: RoadmapComProgresso }) {
   return (
-    <div className="flex items-center gap-3 rounded-2xl border border-emerald-100 bg-emerald-50/50 px-4 py-3 transition-all hover:border-emerald-300">
-      <Link
-        href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
-        className="flex min-w-0 flex-1 items-center gap-3"
-      >
-        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
-          <IconCheck className="h-4 w-4" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate font-medium text-gray-900">{roadmap.titulo}</p>
-          <p className="text-xs text-gray-500">{categoriaNome} · 100% concluído</p>
-        </div>
-      </Link>
-    </div>
+    <Link
+      href={`/dashboard/user/roadmap/${roadmap.id_roadmap}`}
+      className="flex h-full items-center gap-3 rounded-xl border border-emerald-100 bg-emerald-50/50 px-3.5 py-3 transition-all hover:border-emerald-300"
+    >
+      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-emerald-600 text-white">
+        <IconCheck className="h-3.5 w-3.5" />
+      </span>
+      <p className="min-w-0 flex-1 break-words text-sm font-medium leading-snug text-gray-900">
+        {roadmap.titulo}
+      </p>
+    </Link>
   );
 }
 
@@ -652,7 +641,6 @@ export default function ClientInicioPage() {
   const [roadmaps, setRoadmaps] = useState<RoadmapComProgresso[]>([]);
   const [loading, setLoading] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
-  const [categoriaFiltro, setCategoriaFiltro] = useState<number | null>(null);
   const [dica, setDica] = useState(DICAS[0]);
   const [quizAberto, setQuizAberto] = useState(false);
 
@@ -763,14 +751,17 @@ export default function ClientInicioPage() {
     },
   ];
 
-  // Filtro por categoria nos roadmaps disponíveis
-  const categoriasDisponiveis = categorias.filter((c) =>
-    disponiveis.some((r) => r.categoria_id === c.id_categoria)
-  );
-  const disponiveisFiltrados =
-    categoriaFiltro === null
-      ? disponiveis
-      : disponiveis.filter((r) => r.categoria_id === categoriaFiltro);
+  // Roadmaps disponíveis agrupados por categoria (só aparecem categorias com roadmaps)
+  const gruposDisponiveis = categorias
+    .map((c) => ({
+      id: c.id_categoria,
+      nome: c.nome,
+      cor: corDaCategoria(c.id_categoria),
+      itens: disponiveis.filter((r) => r.categoria_id === c.id_categoria),
+    }))
+    .filter((g) => g.itens.length > 0);
+  const categoriasConhecidas = new Set(categorias.map((c) => c.id_categoria));
+  const disponiveisSemCategoria = disponiveis.filter((r) => !categoriasConhecidas.has(r.categoria_id));
 
   return (
     <main className="min-h-screen bg-[#f8f9fc] px-4 py-8 font-sans sm:px-8 lg:px-12">
@@ -814,9 +805,9 @@ export default function ClientInicioPage() {
 
         {loading ? (
           <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
-            <div className="space-y-4">
+            <div className={GRADE_ROADMAPS}>
               {[0, 1, 2].map((i) => (
-                <div key={i} className="h-28 animate-pulse rounded-2xl bg-gray-200/60" />
+                <div key={i} className="h-24 animate-pulse rounded-2xl bg-gray-200/60" />
               ))}
             </div>
             <div className="space-y-4">
@@ -828,7 +819,7 @@ export default function ClientInicioPage() {
         ) : (
           <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_22rem] xl:grid-cols-[minmax(0,1fr)_24rem]">
             {/* Coluna esquerda */}
-            <div className="space-y-10">
+            <div className="space-y-12">
               <section>
                 <SecaoTitulo
                   icone={<IconClock />}
@@ -842,7 +833,7 @@ export default function ClientInicioPage() {
                     Você ainda não tem roadmaps em andamento. Escolha um abaixo para começar.
                   </div>
                 ) : (
-                  <div className="space-y-4">
+                  <div className={GRADE_ROADMAPS}>
                     {emAndamento.map((roadmap) => (
                       <CardEmAndamento
                         key={roadmap.id_roadmap}
@@ -863,54 +854,52 @@ export default function ClientInicioPage() {
                   contador={disponiveis.length > 0 ? `${disponiveis.length} disponíveis` : undefined}
                 />
 
-                {categoriasDisponiveis.length > 1 && (
-                  <div className="mb-4 flex flex-wrap gap-2">
-                    <button
-                      type="button"
-                      aria-pressed={categoriaFiltro === null}
-                      onClick={() => setCategoriaFiltro(null)}
-                      className={`rounded-full border px-3.5 py-1 text-sm font-medium transition-colors ${
-                        categoriaFiltro === null
-                          ? "border-indigo-600 bg-indigo-600 text-white"
-                          : "border-gray-200 bg-white text-gray-600 hover:border-indigo-300"
-                      }`}
-                    >
-                      Todas
-                    </button>
-                    {categoriasDisponiveis.map((c) => (
-                      <button
-                        key={c.id_categoria}
-                        type="button"
-                        aria-pressed={categoriaFiltro === c.id_categoria}
-                        onClick={() => setCategoriaFiltro(c.id_categoria)}
-                        className={`rounded-full border px-3.5 py-1 text-sm font-medium transition-colors ${
-                          categoriaFiltro === c.id_categoria
-                            ? "border-indigo-600 bg-indigo-600 text-white"
-                            : "border-gray-200 bg-white text-gray-600 hover:border-indigo-300"
-                        }`}
-                      >
-                        {c.nome}
-                      </button>
-                    ))}
-                  </div>
-                )}
-
-                {disponiveisFiltrados.length === 0 ? (
+                {disponiveis.length === 0 ? (
                   <p className="rounded-2xl border border-dashed border-gray-300 bg-white/60 p-6 text-center text-sm text-gray-500">
                     {roadmaps.length === 0
                       ? "Nenhum roadmap disponível ainda."
                       : "Você já iniciou todos os roadmaps disponíveis. Continue assim!"}
                   </p>
                 ) : (
-                  <div className="space-y-3">
-                    {disponiveisFiltrados.map((roadmap) => (
-                      <LinhaDisponivel
-                        key={roadmap.id_roadmap}
-                        roadmap={roadmap}
-                        categoriaNome={nomeDaCategoria(roadmap.categoria_id)}
-                        cor={corDaCategoria(roadmap.categoria_id)}
-                      />
+                  <div className="space-y-8">
+                    {gruposDisponiveis.map((grupo) => (
+                      <GrupoCategoria
+                        key={grupo.id}
+                        nome={grupo.nome}
+                        cor={grupo.cor}
+                        quantidade={grupo.itens.length}
+                      >
+                        <div className={GRADE_ROADMAPS}>
+                          {grupo.itens.map((roadmap) => (
+                            <CardDisponivel
+                              key={roadmap.id_roadmap}
+                              roadmap={roadmap}
+                              categoriaNome={grupo.nome}
+                              cor={grupo.cor}
+                            />
+                          ))}
+                        </div>
+                      </GrupoCategoria>
                     ))}
+
+                    {disponiveisSemCategoria.length > 0 && (
+                      <GrupoCategoria
+                        nome="Outras trilhas"
+                        cor={PALETA[0]}
+                        quantidade={disponiveisSemCategoria.length}
+                      >
+                        <div className={GRADE_ROADMAPS}>
+                          {disponiveisSemCategoria.map((roadmap) => (
+                            <CardDisponivel
+                              key={roadmap.id_roadmap}
+                              roadmap={roadmap}
+                              categoriaNome=""
+                              cor={PALETA[0]}
+                            />
+                          ))}
+                        </div>
+                      </GrupoCategoria>
+                    )}
                   </div>
                 )}
               </section>
@@ -923,13 +912,9 @@ export default function ClientInicioPage() {
                     subtitulo="Trilhas que você já terminou. Parabéns!"
                     contador={`${concluidos.length} ${concluidos.length === 1 ? "concluído" : "concluídos"}`}
                   />
-                  <div className="space-y-3">
+                  <div className={GRADE_ROADMAPS}>
                     {concluidos.map((roadmap) => (
-                      <LinhaConcluida
-                        key={roadmap.id_roadmap}
-                        roadmap={roadmap}
-                        categoriaNome={nomeDaCategoria(roadmap.categoria_id)}
-                      />
+                      <CardConcluido key={roadmap.id_roadmap} roadmap={roadmap} />
                     ))}
                   </div>
                 </section>
