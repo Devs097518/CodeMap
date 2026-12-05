@@ -1,7 +1,7 @@
 // frontend/src/app/(client)/dashboard/user/roadmap/[id]/page.tsx
 "use client";
 
-import { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useId, useRef } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
@@ -9,14 +9,12 @@ import {
   BookOpen,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Code,
   Database,
   Info,
-  Lightbulb,
-  ListChecks,
   Plus,
-  Play,
-  RefreshCw,
   Rocket,
   ShieldCheck,
   Sparkles,
@@ -32,9 +30,10 @@ const COR_BORDA = "#ecdfad";
 const COR_LINHA = "#d8c98f";
 const COR_ACCENT = "#0C0F4F";
 
-// Tons de lavanda usados na etapa aberta
+// Lavanda: faixa de título e contorno da área de subtópicos, subtópico selecionado
 const COR_LAVANDA_BG = "#f4f2ff";
 const COR_LAVANDA_BORDA = "#cfc9f7";
+const COR_SELECAO = "#8f89e0";
 
 // ---------------------------------------------------------------------------
 // Helpers
@@ -42,6 +41,8 @@ const COR_LAVANDA_BORDA = "#cfc9f7";
 
 const semAcento = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+
+const doisDigitos = (n: number) => String(n).padStart(2, "0");
 
 // Ícone da trilha, escolhido pelas palavras do título e das labels
 function IconeDaTrilha({ texto }: { texto: string }) {
@@ -55,29 +56,28 @@ function IconeDaTrilha({ texto }: { texto: string }) {
   return <BookOpen size={30} />;
 }
 
-// Ícones e cores dos tópicos (sub-itens) de uma etapa, em ciclo
-const ICONES_TOPICO = [Code, RefreshCw, Play, BookOpen, Sparkles];
-const CORES_TOPICO = [
-  "bg-blue-100 text-blue-600",
-  "bg-indigo-100 text-indigo-600",
-  "bg-emerald-100 text-emerald-600",
-  "bg-amber-100 text-amber-600",
-  "bg-rose-100 text-rose-600",
-];
-
-const DICAS_ETAPA = [
-  "Pratique com exemplos pequenos: a repetição é a chave para escrever códigos mais eficientes!",
-  "Escreva o código você mesmo em vez de só ler. Errar faz parte do aprendizado.",
-  "Ao terminar uma etapa, explique com suas palavras o que aprendeu.",
-  "Use os recursos da etapa e volte aos tópicos que ficaram confusos.",
-  "Faça pausas curtas: o cérebro fixa melhor o que você acabou de estudar.",
-];
-
 function mensagemMotivacional(percentual: number) {
   if (percentual >= 100) return "Trilha concluída! Você chegou ao fim, parabéns!";
   if (percentual >= 50) return "Você já passou da metade. Continue assim!";
   if (percentual > 0) return "Pequenos avanços também são progresso!";
   return "Todo grande caminho começa com o primeiro passo!";
+}
+
+// Quantos cards cabem por página do carrossel, conforme a largura da tela
+function useSubtopicosPorPagina() {
+  const [quantidade, setQuantidade] = useState(3);
+
+  useEffect(() => {
+    const calcular = () => {
+      const largura = window.innerWidth;
+      setQuantidade(largura >= 768 ? 3 : largura >= 480 ? 2 : 1);
+    };
+    calcular();
+    window.addEventListener("resize", calcular);
+    return () => window.removeEventListener("resize", calcular);
+  }, []);
+
+  return quantidade;
 }
 
 // ---------------------------------------------------------------------------
@@ -90,7 +90,7 @@ function Navbar() {
       className="sticky top-0 z-20 border-b"
       style={{ backgroundColor: COR_BG_HEADER, borderColor: COR_BORDA }}
     >
-      <div className="max-w-6xl mx-auto flex items-center px-4 sm:px-6 lg:px-8 py-4">
+      <div className="max-w-7xl 2xl:max-w-[90rem] mx-auto flex items-center px-4 sm:px-6 lg:px-8 py-4">
         <Link
           href="/dashboard/user/inicio"
           className="flex items-center gap-2 text-lg hover:gap-3 transition-all"
@@ -101,6 +101,222 @@ function Navbar() {
         </Link>
       </div>
     </header>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Carrossel de subtópicos + card de conteúdo do subtópico selecionado
+// ---------------------------------------------------------------------------
+
+type Subitem = TopicoComProgresso["subitens"][number];
+
+function BadgeStatus({ estudado }: { estudado: boolean }) {
+  return (
+    <span
+      className={`inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
+        estudado ? "bg-emerald-100 text-emerald-800" : "bg-gray-100 text-gray-700"
+      }`}
+    >
+      {estudado && <Check size={12} />}
+      {estudado ? "Concluído" : "Disponível"}
+    </span>
+  );
+}
+
+function CarrosselSubtopicos({
+  subitens,
+  onToggle,
+}: {
+  subitens: Subitem[];
+  onToggle: (id_subitem: number, estudado: boolean) => void;
+}) {
+  const tituloId = useId();
+  const porPagina = useSubtopicosPorPagina();
+  const total = subitens.length;
+  const concluidos = subitens.filter((s) => s.estudado).length;
+  const percentual = total > 0 ? Math.round((concluidos / total) * 100) : 0;
+
+  // Começa no primeiro subtópico ainda não estudado (ou no primeiro, se tudo estiver concluído)
+  const [selecionadoId, setSelecionadoId] = useState<number | null>(
+    () => (subitens.find((s) => !s.estudado) ?? subitens[0])?.id_subitem ?? null
+  );
+  // Âncora da página: o carrossel sempre mostra a página que contém este índice
+  const [ancora, setAncora] = useState(() => {
+    const idx = subitens.findIndex((s) => !s.estudado);
+    return idx >= 0 ? idx : 0;
+  });
+
+  const selecionado = subitens.find((s) => s.id_subitem === selecionadoId) ?? subitens[0];
+  const idxSelecionado = subitens.indexOf(selecionado);
+
+  const inicio = Math.floor(Math.min(ancora, Math.max(total - 1, 0)) / porPagina) * porPagina;
+  const fim = Math.min(inicio + porPagina, total);
+  const visiveis = subitens.slice(inicio, fim);
+  const temPaginacao = total > porPagina;
+
+  return (
+    <section
+      aria-labelledby={tituloId}
+      className="overflow-hidden rounded-xl border bg-white shadow-sm"
+      style={{ borderColor: COR_LAVANDA_BORDA }}
+    >
+      {/* Faixa de título: marca onde começam os subtópicos */}
+      <div className="px-4 py-3" style={{ backgroundColor: COR_LAVANDA_BG }}>
+        <div className="flex items-center justify-between gap-3">
+          <h3 id={tituloId} className="text-sm font-semibold" style={{ color: COR_ACCENT }}>
+            Subtópicos da etapa
+          </h3>
+          <span className="text-xs font-medium text-gray-700">
+            {concluidos}/{total} concluídos
+          </span>
+        </div>
+        <div className="mt-2 flex items-center gap-3">
+          <div
+            role="progressbar"
+            aria-label="Progresso dos subtópicos da etapa"
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percentual}
+            className="h-1.5 flex-1 overflow-hidden rounded-full"
+            style={{ backgroundColor: COR_LAVANDA_BORDA }}
+          >
+            <div
+              className="h-full rounded-full transition-all duration-500"
+              style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
+            />
+          </div>
+          <span className="w-9 text-right text-xs font-medium text-gray-700">{percentual}%</span>
+        </div>
+      </div>
+
+      <div className="space-y-4 p-4">
+        {/* Conteúdo do subtópico selecionado */}
+        <article
+          aria-live="polite"
+          aria-labelledby={`subtopico-titulo-${selecionado.id_subitem}`}
+          className="rounded-lg border border-l-4 bg-white p-4"
+          style={{ borderColor: COR_LAVANDA_BORDA, borderLeftColor: COR_SELECAO }}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-sky-800">
+              Subtópico {doisDigitos(idxSelecionado + 1)}
+            </span>
+            <BadgeStatus estudado={selecionado.estudado} />
+          </div>
+
+          <h4
+            id={`subtopico-titulo-${selecionado.id_subitem}`}
+            className="mt-3 text-lg font-semibold leading-snug text-gray-900"
+          >
+            {selecionado.titulo}
+          </h4>
+          {selecionado.descricao && (
+            <p className="mt-2 max-w-3xl whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
+              {selecionado.descricao}
+            </p>
+          )}
+
+          <div className="mt-4 border-t pt-3" style={{ borderColor: COR_LAVANDA_BORDA }}>
+            <h5 className="mb-1.5 text-sm font-semibold text-gray-900">Recursos de aprendizagem</h5>
+            {/* key força o recarregamento dos recursos ao trocar de subtópico */}
+            <RecursosBadge
+              key={`recursos-${selecionado.id_subitem}`}
+              tipo="subitem"
+              id={selecionado.id_subitem}
+              readOnly
+            />
+          </div>
+        </article>
+
+        {/* Seletor de subtópicos */}
+        <div>
+          <div
+            role="group"
+            aria-label="Escolher subtópico"
+            className="grid gap-2.5"
+            style={{ gridTemplateColumns: `repeat(${porPagina}, minmax(0, 1fr))` }}
+          >
+            {visiveis.map((sub, i) => {
+              const idx = inicio + i;
+              const ativo = sub.id_subitem === selecionado.id_subitem;
+
+              return (
+                <div key={sub.id_subitem} className="relative">
+                  <button
+                    type="button"
+                    aria-pressed={ativo}
+                    onClick={() => setSelecionadoId(sub.id_subitem)}
+                    className={`flex h-full min-h-[5.5rem] w-full flex-col rounded-lg border p-3 pr-11 text-left transition-colors hover:border-[#8f89e0] ${
+                      ativo ? "ring-1 ring-[#8f89e0]" : ""
+                    }`}
+                    style={{
+                      backgroundColor: ativo ? COR_LAVANDA_BG : "#ffffff",
+                      borderColor: ativo ? COR_SELECAO : "#e4e1f5",
+                    }}
+                  >
+                    <span className="text-xs font-medium text-gray-600">{doisDigitos(idx + 1)}</span>
+                    <span className="mt-1 text-sm font-semibold leading-snug text-gray-900">
+                      {sub.titulo}
+                    </span>
+                  </button>
+
+                  {/* Botão de concluir fora do botão de seleção, para não aninhar elementos clicáveis */}
+                  <button
+                    type="button"
+                    aria-pressed={sub.estudado}
+                    aria-label={
+                      sub.estudado
+                        ? `Marcar "${sub.titulo}" como não estudado`
+                        : `Marcar "${sub.titulo}" como estudado`
+                    }
+                    title={sub.estudado ? "Marcar como não estudado" : "Marcar como estudado"}
+                    onClick={() => onToggle(sub.id_subitem, !sub.estudado)}
+                    className="absolute right-2.5 top-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors"
+                    style={{
+                      backgroundColor: sub.estudado ? COR_ACCENT : "#ffffff",
+                      borderColor: sub.estudado ? COR_ACCENT : "#9ca3af",
+                    }}
+                  >
+                    {sub.estudado && <Check size={14} className="text-white" />}
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Navegação do carrossel */}
+          {temPaginacao && (
+            <div className="mt-3 flex items-center justify-between gap-3">
+              <button
+                type="button"
+                onClick={() => setAncora(Math.max(0, inicio - porPagina))}
+                disabled={inicio === 0}
+                className="inline-flex items-center gap-1 rounded-full border bg-white px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
+                style={{ borderColor: COR_LAVANDA_BORDA }}
+              >
+                <ChevronLeft size={16} />
+                Anterior
+              </button>
+
+              <span className="text-xs text-gray-600" aria-live="polite">
+                {fim - inicio > 1 ? `${inicio + 1}–${fim}` : inicio + 1} de {total} subtópicos
+              </span>
+
+              <button
+                type="button"
+                onClick={() => setAncora(inicio + porPagina)}
+                disabled={fim >= total}
+                className="inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-sm font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
+                style={{ backgroundColor: COR_ACCENT }}
+              >
+                Próximos
+                <ChevronRight size={16} />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </section>
   );
 }
 
@@ -210,7 +426,7 @@ export default function RoadmapDetalheClientPage() {
   // A etapa atual é a primeira que ainda não foi concluída
   const etapaAtualId = topicos.find((t) => !t.estudado)?.id_topico ?? null;
   const etapasConcluidas = topicos.filter((t) => t.estudado).length;
-  const totalTopicos = topicos.reduce((acc, t) => acc + t.subitens.length, 0);
+  const totalSubtopicos = topicos.reduce((acc, t) => acc + t.subitens.length, 0);
 
   const continuarDeOndeParou = () => {
     if (etapaAtualId === null) return;
@@ -226,7 +442,7 @@ export default function RoadmapDetalheClientPage() {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
         <Navbar />
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 text-gray-400 text-xl">
+        <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-gray-400 text-xl">
           Carregando...
         </main>
       </div>
@@ -237,7 +453,7 @@ export default function RoadmapDetalheClientPage() {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
         <Navbar />
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
+        <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
           {erro}
         </main>
       </div>
@@ -248,7 +464,7 @@ export default function RoadmapDetalheClientPage() {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
         <Navbar />
-        <main className="max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
+        <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
           Roadmap não encontrado.
         </main>
       </div>
@@ -269,7 +485,7 @@ export default function RoadmapDetalheClientPage() {
 
       <Navbar />
 
-      <main className="relative max-w-6xl mx-auto px-4 sm:px-6 lg:px-8 py-10">
+      <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10">
         {/* Cabeçalho da trilha */}
         <section className="mb-10 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
           <div className="flex min-w-0 flex-1 items-start gap-5">
@@ -301,7 +517,7 @@ export default function RoadmapDetalheClientPage() {
                     : "Adicionar às minhas metas"}
               </button>
               {roadmap.descricao && (
-                <p className="mt-1.5 max-w-xl text-base leading-relaxed text-gray-600">
+                <p className="mt-1.5 max-w-2xl whitespace-pre-line text-base leading-relaxed text-gray-700">
                   {roadmap.descricao}
                 </p>
               )}
@@ -354,7 +570,6 @@ export default function RoadmapDetalheClientPage() {
                   const ultimaEtapa = idx === topicos.length - 1;
                   const aberta = abertas.includes(topico.id_topico);
                   const ehAtual = topico.id_topico === etapaAtualId;
-                  const topicosEstudados = topico.subitens.filter((s) => s.estudado).length;
 
                   return (
                     <div
@@ -391,151 +606,97 @@ export default function RoadmapDetalheClientPage() {
                       </button>
 
                       <div
-                        className="rounded-2xl border shadow-sm transition-colors"
-                        style={{
-                          backgroundColor: aberta ? COR_LAVANDA_BG : "#ffffff",
-                          borderColor: aberta ? COR_LAVANDA_BORDA : "#ece3c6",
-                        }}
+                        className="relative overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors"
+                        style={{ borderColor: aberta ? COR_ACCENT : "#ece3c6" }}
                       >
+                        {/* Faixa lateral: a etapa aberta é o bloco principal da tela */}
+                        {aberta && (
+                          <span
+                            aria-hidden="true"
+                            className="absolute inset-y-0 left-0 w-1.5"
+                          />
+                        )}
+
                         {/* Cabeçalho da etapa (abre e fecha) */}
                         <button
                           type="button"
                           aria-expanded={aberta}
                           aria-controls={`conteudo-${topico.id_topico}`}
                           onClick={() => alternarAberta(topico.id_topico)}
-                          className="flex w-full items-start gap-3 px-5 pb-2 pt-4 text-left"
+                          className="block w-full px-5 pb-2 pt-5 text-left"
                         >
-                          <div className="min-w-0 flex-1">
-                            <span
-                              className="rounded-md bg-indigo-100 px-2 py-0.5 text-[11px] font-semibold uppercase tracking-wide"
-                              style={{ color: COR_ACCENT }}
-                            >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-sky-800">
                               etapa {idx + 1}
                             </span>
-                            <h2 className="mt-2 text-xl font-semibold text-gray-900">{topico.titulo}</h2>
-                            {topico.descricao && (
-                              <p className="mt-1 text-base leading-relaxed text-gray-500">{topico.descricao}</p>
-                            )}
+
+                            <span className="flex items-center gap-2">
+                              {topico.estudado ? (
+                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+                                  <Check size={12} />
+                                  Concluída
+                                </span>
+                              ) : ehAtual ? (
+                                <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+                                  Em andamento
+                                </span>
+                              ) : null}
+                              <ChevronDown
+                                size={20}
+                                className={`text-gray-500 transition-transform ${aberta ? "rotate-180" : ""}`}
+                              />
+                            </span>
                           </div>
 
-                          <div className="flex shrink-0 items-center gap-2 pt-0.5">
-                            {topico.estudado ? (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-700">
-                                <Check size={12} />
-                                Concluída
-                              </span>
-                            ) : ehAtual ? (
-                              <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-100 px-2.5 py-0.5 text-xs font-medium text-indigo-700">
-                                <span className="h-2 w-2 rounded-full border-2 border-indigo-500" />
-                                Explorando
-                              </span>
-                            ) : null}
-                            <ChevronDown
-                              size={20}
-                              className={`text-gray-400 transition-transform ${aberta ? "rotate-180" : ""}`}
-                            />
-                          </div>
+                          <h2
+                            className="mt-3 text-xl font-bold leading-tight sm:text-2xl"
+                            style={{ color: COR_ACCENT }}
+                          >
+                            {topico.titulo}
+                          </h2>
+                          {topico.descricao && (
+                            <p className="mt-2 max-w-3xl whitespace-pre-line text-base leading-relaxed text-gray-700">
+                              {topico.descricao}
+                            </p>
+                          )}
                         </button>
 
                         {/* Recursos da etapa (fora do botão para não aninhar elementos clicáveis) */}
-                        <div className="px-5 pb-4">
+                        <div className="px-5 pb-5">
                           <RecursosBadge tipo="topico" id={topico.id_topico} readOnly />
                         </div>
 
                         {/* Conteúdo da etapa */}
                         {aberta && (
-                          <div id={`conteudo-${topico.id_topico}`} className="space-y-3 px-5 pb-5">
+                          <div
+                            id={`conteudo-${topico.id_topico}`}
+                            className="border-t px-5 pb-5 pt-5"
+                            style={{ borderColor: COR_LINHA }}
+                          >
                             {topico.subitens.length > 0 ? (
-                              <div className="rounded-xl border border-[#ded9fa] bg-white/70 p-3">
-                                <div className="mb-3 flex items-center justify-between px-1">
-                                  <div className="flex items-center gap-2 text-sm font-semibold text-gray-800">
-                                    <ListChecks size={16} className="text-indigo-700" />
-                                    Conteúdo da etapa
-                                  </div>
-                                  <span className="text-xs text-gray-500">
-                                    {topicosEstudados}/{topico.subitens.length}{" "}
-                                    {topico.subitens.length === 1 ? "tópico" : "tópicos"}
-                                  </span>
-                                </div>
-
-                                <div className="space-y-2.5">
-                                  {topico.subitens.map((sub, subIdx) => {
-                                    const Icone = ICONES_TOPICO[subIdx % ICONES_TOPICO.length];
-                                    const cor = CORES_TOPICO[subIdx % CORES_TOPICO.length];
-
-                                    return (
-                                      <div
-                                        key={sub.id_subitem}
-                                        className="flex items-start gap-3 rounded-xl border border-[#ece3c6] bg-white px-3 py-3"
-                                      >
-                                        <button
-                                          onClick={() =>
-                                            handleToggleSubitem(topico.id_topico, sub.id_subitem, !sub.estudado)
-                                          }
-                                          aria-pressed={sub.estudado}
-                                          title={sub.estudado ? "Marcar como não estudado" : "Marcar como estudado"}
-                                          className="mt-2 flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-full border-2 transition-colors"
-                                          style={{
-                                            backgroundColor: sub.estudado ? COR_ACCENT : "#ffffff",
-                                            borderColor: COR_ACCENT,
-                                          }}
-                                        >
-                                          {sub.estudado && <Check size={12} className="text-white" />}
-                                        </button>
-
-                                        <span
-                                          className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${cor}`}
-                                          aria-hidden="true"
-                                        >
-                                          <Icone size={20} />
-                                        </span>
-
-                                        <div className="min-w-0 flex-1">
-                                          <h3
-                                            className={`text-lg font-semibold ${
-                                              sub.estudado ? "text-gray-500" : "text-gray-900"
-                                            }`}
-                                          >
-                                            {sub.titulo}
-                                          </h3>
-                                          {sub.descricao && (
-                                            <p className="mt-0.5 text-base leading-relaxed text-gray-500">
-                                              {sub.descricao}
-                                            </p>
-                                          )}
-                                          <div className="mt-1.5">
-                                            <RecursosBadge tipo="subitem" id={sub.id_subitem} readOnly />
-                                          </div>
-                                        </div>
-                                      </div>
-                                    );
-                                  })}
-                                </div>
-                              </div>
+                              <CarrosselSubtopicos
+                                subitens={topico.subitens}
+                                onToggle={(id_subitem, estudado) =>
+                                  handleToggleSubitem(topico.id_topico, id_subitem, estudado)
+                                }
+                              />
                             ) : (
-                              <p className="px-1 text-sm text-gray-500">
-                                Esta etapa não tem tópicos extras. Estude os recursos e marque o círculo ao lado
-                                quando terminar.
+                              <p className="text-sm text-gray-700">
+                                Esta etapa não tem subtópicos. Estude os recursos e marque a etapa como
+                                concluída quando terminar.
                               </p>
                             )}
 
-                            <div className="flex justify-end">
+                            {/* Ação da etapa, fora da área de subtópicos */}
+                            <div className="mt-5 flex justify-end">
                               <button
                                 type="button"
                                 onClick={() => handleToggleTopico(topico.id_topico, !topico.estudado)}
-                                className="rounded-xl border px-4 py-2 text-sm font-medium transition-colors hover:bg-white"
+                                className="rounded-full border bg-white px-4 py-2 text-sm font-semibold transition-colors hover:bg-gray-50"
                                 style={{ borderColor: COR_ACCENT, color: COR_ACCENT }}
                               >
                                 {topico.estudado ? "Desmarcar etapa" : "Marcar etapa como concluída"}
                               </button>
-                            </div>
-
-                            <div className="flex items-center gap-2.5 rounded-xl bg-[#e9e6ff] px-4 py-2.5 text-sm text-indigo-900">
-                              <Lightbulb size={18} className="shrink-0 text-indigo-600" />
-                              <p>
-                                <span className="font-semibold">Dica:</span>{" "}
-                                {DICAS_ETAPA[idx % DICAS_ETAPA.length]}
-                              </p>
                             </div>
                           </div>
                         )}
@@ -562,12 +723,12 @@ export default function RoadmapDetalheClientPage() {
                     {etapasConcluidas}/{topicos.length}
                   </dd>
                 </div>
-                {totalTopicos > 0 && (
+                {totalSubtopicos > 0 && (
                   <div className="flex justify-between">
-                    <dt>Tópicos estudados</dt>
+                    <dt>Subtópicos estudados</dt>
                     <dd className="font-medium text-gray-800">
                       {topicos.reduce((acc, t) => acc + t.subitens.filter((s) => s.estudado).length, 0)}/
-                      {totalTopicos}
+                      {totalSubtopicos}
                     </dd>
                   </div>
                 )}
