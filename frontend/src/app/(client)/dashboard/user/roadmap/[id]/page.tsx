@@ -33,6 +33,9 @@ const COR_LAVANDA_BORDA = "#cfc9f7";
 const COR_SELECAO = "#8f89e0";
 const COR_CONCLUIDO = "#10b981";
 
+// Altura da Navbar (h-16 = 4rem = 64px): o banner e o painel grudam logo abaixo dela
+const ALTURA_NAVBAR = 64;
+
 // ATENÇÃO: ajuste para a rota real da página de cadernos do seu projeto.
 // O título do nó é enviado em ?assunto= para você pré-preencher a nota, se quiser.
 const ROTA_CADERNOS = "/dashboard/user/cadernos";
@@ -66,6 +69,14 @@ type Selecao =
   | { tipo: "topico"; id: number }
   | { tipo: "subitem"; id: number; idTopico: number };
 type Pos = { x: number; y: number; w: number; h: number };
+type PosicaoViewport = { left: number; width: number };
+type ElementosFixos = {
+  topoNavbar: number;
+  alturaBanner: number;
+  areaRolagem: PosicaoViewport;
+  banner: PosicaoViewport;
+  painel: PosicaoViewport | null;
+};
 type Lado = "esq" | "dir";
 
 const semAcento = (s: string) =>
@@ -164,10 +175,11 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
 function Navbar() {
   return (
     <header
+      data-roadmap-navbar
       className="sticky top-0 z-20 border-b"
       style={{ backgroundColor: COR_BG_HEADER, borderColor: COR_BORDA }}
     >
-      <div className="max-w-7xl 2xl:max-w-[90rem] mx-auto flex items-center px-4 sm:px-6 lg:px-8 py-4">
+      <div className="max-w-7xl 2xl:max-w-[90rem] mx-auto flex h-16 items-center px-4 sm:px-6 lg:px-8">
         <Link
           href="/dashboard/user/inicio"
           className="flex items-center gap-2 text-lg hover:gap-3 transition-all"
@@ -769,6 +781,73 @@ export default function RoadmapDetalheClientPage() {
 
   const layout = useMemo(() => calcularLayout(topicos, alturas), [topicos, alturas]);
 
+  // Altura do banner: o painel e o degradê grudam logo abaixo dele
+  const bannerRef = useRef<HTMLElement>(null);
+  const bannerSlotRef = useRef<HTMLDivElement>(null);
+  const painelSlotRef = useRef<HTMLDivElement>(null);
+  const [elementosFixos, setElementosFixos] = useState<ElementosFixos | null>(null);
+  const [alturaBanner, setAlturaBanner] = useState(0);
+  useLayoutEffect(() => {
+    const el = bannerRef.current;
+    if (!el) return;
+    const medir = () => setAlturaBanner(el.offsetHeight);
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => observador.disconnect();
+  }, [loading, roadmap]);
+
+  useLayoutEffect(() => {
+    const medirPosicoesFixas = () => {
+      if (!window.matchMedia("(min-width: 1280px)").matches) {
+        setElementosFixos(null);
+        return;
+      }
+
+      const bannerSlot = bannerSlotRef.current;
+      const bannerElement = bannerRef.current;
+      const navbar = document.querySelector<HTMLElement>("[data-roadmap-navbar]");
+      const areaRolagem = document.querySelector<HTMLElement>("[data-roadmap-scroll-container]");
+      if (!bannerSlot || !bannerElement || !navbar || !areaRolagem) return;
+
+      const banner = bannerSlot.getBoundingClientRect();
+      const areaRolagemRect = areaRolagem.getBoundingClientRect();
+      const alturaBannerFixa = bannerElement.getBoundingClientRect().height;
+      const painel = painelSlotRef.current?.getBoundingClientRect();
+      const proximaPosicao: ElementosFixos = {
+        topoNavbar: navbar.getBoundingClientRect().bottom,
+        alturaBanner: alturaBannerFixa,
+        areaRolagem: { left: areaRolagemRect.left, width: areaRolagem.clientWidth },
+        banner: { left: banner.left, width: banner.width },
+        painel: painel ? { left: painel.left, width: painel.width } : null,
+      };
+
+      setElementosFixos(proximaPosicao);
+    };
+
+    medirPosicoesFixas();
+    window.addEventListener("resize", medirPosicoesFixas);
+    return () => window.removeEventListener("resize", medirPosicoesFixas);
+  }, [alturaBanner, layout.largura, loading, roadmap, topicos.length]);
+
+  // O degradê só aparece depois que a árvore começa a passar por baixo do banner
+  const mapaRef = useRef<HTMLElement>(null);
+  const [rolou, setRolou] = useState(false);
+  useEffect(() => {
+    const verificar = () => {
+      const el = mapaRef.current;
+      if (!el) return;
+      setRolou(el.getBoundingClientRect().top < ALTURA_NAVBAR + alturaBanner - 8);
+    };
+    verificar();
+    window.addEventListener("scroll", verificar, { passive: true });
+    window.addEventListener("resize", verificar);
+    return () => {
+      window.removeEventListener("scroll", verificar);
+      window.removeEventListener("resize", verificar);
+    };
+  }, [alturaBanner, loading, roadmap, topicos.length]);
+
   // Clique no mapa: quando o painel fica abaixo do mapa, leva até ele
   const selecionarNoMapa = (nova: Selecao) => {
     setSelecao(nova);
@@ -933,26 +1012,47 @@ export default function RoadmapDetalheClientPage() {
   const fimConcluido = concluidos.length > 0 ? Math.max(...concluidos) : null;
 
   return (
-    <div className="relative min-h-screen overflow-hidden" style={{ backgroundColor: COR_BG_PAGINA }}>
-      <div
-        className="pointer-events-none absolute -left-24 top-40 h-72 w-72 rounded-full bg-indigo-200/30 blur-3xl"
-        aria-hidden="true"
-      />
-      <div
-        className="pointer-events-none absolute -right-20 top-10 h-72 w-72 rounded-full bg-amber-200/40 blur-3xl"
-        aria-hidden="true"
-      />
-
+    <div className="relative min-h-screen" style={{ backgroundColor: COR_BG_PAGINA, overflowX: "clip" }}>
       <Navbar />
 
       <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {erro && <p className="mb-4 text-center text-sm text-red-500">{erro}</p>}
 
         {/* Topo: trilha, progresso, legenda e atalho, em um cartão macio */}
-        <section
-          className="relative mb-6 overflow-hidden rounded-3xl border bg-white/70 px-5 py-5 shadow-sm sm:px-7"
-          style={{ borderColor: COR_BORDA }}
+        {elementosFixos && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed z-[9]"
+            style={{
+              top: elementosFixos.topoNavbar - 1,
+              height: 18,
+              left: elementosFixos.areaRolagem.left,
+              width: elementosFixos.areaRolagem.width,
+              backgroundColor: COR_BG_PAGINA,
+            }}
+          />
+        )}
+        <div
+          ref={bannerSlotRef}
+          className="mb-6"
+          style={{ height: elementosFixos ? elementosFixos.alturaBanner : undefined }}
         >
+          <section
+            ref={bannerRef}
+            className="relative overflow-hidden rounded-3xl border bg-white px-5 py-5 shadow-sm sm:px-7"
+            style={{
+              borderColor: COR_BORDA,
+              ...(elementosFixos
+                ? {
+                    position: "fixed" as const,
+                    top: elementosFixos.topoNavbar + 16,
+                    left: elementosFixos.banner.left,
+                    width: elementosFixos.banner.width,
+                    zIndex: 10,
+                  }
+                : {}),
+            }}
+          >
           <div
             aria-hidden="true"
             className="pointer-events-none absolute -left-10 -top-12 h-40 w-40 rounded-full bg-amber-200/40 blur-2xl"
@@ -1071,19 +1171,44 @@ export default function RoadmapDetalheClientPage() {
               <div aria-hidden="true" />
             )}
           </div>
-        </section>
+          </section>
+        </div>
 
         {/* Painel de detalhes à esquerda (largo) e a árvore à direita */}
         <div
           className="grid gap-6 xl:grid-cols-[minmax(24rem,1fr)_var(--largura-mapa)]"
-          style={{ "--largura-mapa": `${layout.largura}px` } as React.CSSProperties}
+          style={
+            {
+              "--largura-mapa": `${layout.largura}px`,
+            } as React.CSSProperties
+          }
         >
           {topicos.length === 0 ? (
             <p className="text-center text-gray-400">Nenhum tópico disponível ainda.</p>
           ) : (
             <>
+              <div
+                ref={painelSlotRef}
+                aria-hidden="true"
+                className="hidden xl:col-start-1 xl:row-start-1 xl:block"
+              />
+
               {/* Mapa em árvore */}
-              <section aria-label="Mapa da trilha" className="min-w-0 xl:col-start-2 xl:row-start-1">
+              <section
+                ref={mapaRef}
+                aria-label="Mapa da trilha"
+                className="min-w-0 xl:col-start-2 xl:row-start-1"
+              >
+                {/* Degradê transparente: suaviza o corte da árvore sob o banner ao rolar */}
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none sticky z-[5] -mb-14 hidden h-14 transition-opacity duration-300 xl:block"
+                  style={{
+                    top: ALTURA_NAVBAR + alturaBanner,
+                    opacity: rolou ? 1 : 0,
+                    background: `linear-gradient(to bottom, ${COR_BG_PAGINA} 0%, ${COR_BG_PAGINA}cc 40%, ${COR_BG_PAGINA}00 100%)`,
+                  }}
+                />
           {/* A árvore da trilha, direto sobre a página (rola só em telas estreitas) */}
           <div className="overflow-x-auto pb-4">
             <div className="relative mx-auto" style={{ width: layout.largura, height: layout.altura }}>
@@ -1167,20 +1292,34 @@ export default function RoadmapDetalheClientPage() {
         <aside
           ref={painelRef}
           aria-live="polite"
-          className="scroll-mt-24 self-start xl:col-start-1 xl:row-start-1 rounded-2xl border bg-white p-5 shadow-sm xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto"
-          style={{ borderColor: COR_LAVANDA_BORDA }}
+          className="scroll-mt-24 self-start xl:col-start-1 xl:row-start-1 rounded-2xl border bg-white p-5 shadow-sm xl:flex xl:flex-col xl:overflow-hidden"
+          style={{
+            borderColor: COR_LAVANDA_BORDA,
+            ...(elementosFixos?.painel
+              ? {
+                  position: "fixed" as const,
+                  top: elementosFixos.topoNavbar + elementosFixos.alturaBanner + 32,
+                  left: elementosFixos.painel.left,
+                  width: elementosFixos.painel.width,
+                  maxHeight: `calc(100vh - ${elementosFixos.topoNavbar + elementosFixos.alturaBanner + 48}px)`,
+                  zIndex: 10,
+                }
+              : {}),
+          }}
         >
-          <PainelDetalhe
-            selecao={selecao}
-            roadmap={roadmap}
-            topicos={topicos}
-            etapaAtualId={etapaAtualId}
-            percentual={percentual}
-            onSelecionar={selecionarNoPainel}
-            onToggleTopico={handleToggleTopico}
-            onToggleSubitem={handleToggleSubitem}
-            onContinuar={continuarDeOndeParou}
-          />
+          <div className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+            <PainelDetalhe
+              selecao={selecao}
+              roadmap={roadmap}
+              topicos={topicos}
+              etapaAtualId={etapaAtualId}
+              percentual={percentual}
+              onSelecionar={selecionarNoPainel}
+              onToggleTopico={handleToggleTopico}
+              onToggleSubitem={handleToggleSubitem}
+              onContinuar={continuarDeOndeParou}
+            />
+          </div>
         </aside>
             </>
           )}
