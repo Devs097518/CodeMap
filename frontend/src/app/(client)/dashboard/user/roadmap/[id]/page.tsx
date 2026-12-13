@@ -1,23 +1,21 @@
 // frontend/src/app/(client)/dashboard/user/roadmap/[id]/page.tsx
 "use client";
 
-import { useState, useEffect, useId, useRef } from "react";
+import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
   Check,
-  ChevronDown,
-  ChevronLeft,
   ChevronRight,
   Code,
   Database,
-  Info,
+  MapPin,
+  Pencil,
   Plus,
   Rocket,
   ShieldCheck,
-  Sparkles,
 } from "lucide-react";
 import { adicionarMeta, buscarRoadmap, removerMeta, Roadmap } from "@/service/roadmap-service";
 import { listarTopicosComProgresso, TopicoComProgresso } from "@/service/topico-service";
@@ -30,54 +28,133 @@ const COR_BORDA = "#ecdfad";
 const COR_LINHA = "#d8c98f";
 const COR_ACCENT = "#0C0F4F";
 
-// Lavanda: faixa de título e contorno da área de subtópicos, subtópico selecionado
 const COR_LAVANDA_BG = "#f4f2ff";
 const COR_LAVANDA_BORDA = "#cfc9f7";
 const COR_SELECAO = "#8f89e0";
+const COR_CONCLUIDO = "#10b981";
+
+// ATENÇÃO: ajuste para a rota real da página de cadernos do seu projeto.
+// O título do nó é enviado em ?assunto= para você pré-preencher a nota, se quiser.
+const ROTA_CADERNOS = "/dashboard/user/cadernos";
 
 // ---------------------------------------------------------------------------
-// Helpers
+// Medidas do mapa (em pixels)
 // ---------------------------------------------------------------------------
+
+const PAD = 24;
+const ROOT_W = 280;
+const ROOT_H = 72; // altura mínima da raiz (cresce conforme o texto)
+const ROW_GAP = 28; // espaço entre a raiz e o primeiro tópico
+const NODE_W = 168;
+const NODE_H = 84; // altura mínima do tópico (cresce conforme o texto)
+const SUB_W = 150;
+const SUB_H = 48; // altura mínima do subtópico (cresce conforme o texto)
+const SUB_GAP = 10;
+const GAP_TRONCO = 30; // tronco -> tópico
+const GAP_SUB = 36; // tópico -> subtópicos
+const GAP_Y = 20; // espaço vertical entre blocos do mesmo lado
+const PASSO_MIN = 76; // distância mínima entre tópicos consecutivos (zigue-zague)
+
+// ---------------------------------------------------------------------------
+// Tipos e helpers
+// ---------------------------------------------------------------------------
+
+type Subitem = TopicoComProgresso["subitens"][number];
+type Estado = "concluido" | "atual" | "disponivel";
+type Selecao =
+  | { tipo: "raiz" }
+  | { tipo: "topico"; id: number }
+  | { tipo: "subitem"; id: number; idTopico: number };
+type Pos = { x: number; y: number; w: number; h: number };
+type Lado = "esq" | "dir";
 
 const semAcento = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 const doisDigitos = (n: number) => String(n).padStart(2, "0");
 
-// Ícone da trilha, escolhido pelas palavras do título e das labels
-function IconeDaTrilha({ texto }: { texto: string }) {
+function IconeDaTrilha({ texto, tamanho = 30 }: { texto: string; tamanho?: number }) {
   const t = semAcento(texto);
   if (/java\s?script|\bjs\b|typescript|node|react/.test(t)) {
     return <span className="text-2xl font-extrabold">JS</span>;
   }
-  if (/seguran|cyber|cripto|hack/.test(t)) return <ShieldCheck size={30} />;
-  if (/banco|dados|sql|postgres|mongo/.test(t)) return <Database size={30} />;
-  if (/logica|program|html|css|web|front|back|algoritm|python/.test(t)) return <Code size={30} />;
-  return <BookOpen size={30} />;
+  if (/seguran|cyber|cripto|hack/.test(t)) return <ShieldCheck size={tamanho} />;
+  if (/banco|dados|sql|postgres|mongo/.test(t)) return <Database size={tamanho} />;
+  if (/logica|program|html|css|web|front|back|algoritm|python/.test(t)) return <Code size={tamanho} />;
+  return <BookOpen size={tamanho} />;
 }
 
-function mensagemMotivacional(percentual: number) {
-  if (percentual >= 100) return "Trilha concluída! Você chegou ao fim, parabéns!";
-  if (percentual >= 50) return "Você já passou da metade. Continue assim!";
-  if (percentual > 0) return "Pequenos avanços também são progresso!";
-  return "Todo grande caminho começa com o primeiro passo!";
+function estadoDoTopico(t: TopicoComProgresso, etapaAtualId: number | null): Estado {
+  if (t.estudado) return "concluido";
+  if (t.id_topico === etapaAtualId) return "atual";
+  return "disponivel";
 }
 
-// Quantos cards cabem por página do carrossel, conforme a largura da tela
-function useSubtopicosPorPagina() {
-  const [quantidade, setQuantidade] = useState(3);
+const ESTILO_ESTADO: Record<Estado, { borda: string; fundo: string }> = {
+  concluido: { borda: COR_CONCLUIDO, fundo: "#ecfdf5" },
+  atual: { borda: COR_SELECAO, fundo: COR_LAVANDA_BG },
+  disponivel: { borda: "#b8bcdc", fundo: "#ffffff" },
+};
 
-  useEffect(() => {
-    const calcular = () => {
-      const largura = window.innerWidth;
-      setQuantidade(largura >= 768 ? 3 : largura >= 480 ? 2 : 1);
-    };
-    calcular();
-    window.addEventListener("resize", calcular);
-    return () => window.removeEventListener("resize", calcular);
-  }, []);
+// Árvore com tronco central: a raiz fica no topo, o tronco desce pelo meio e os
+// tópicos saem alternadamente para a direita e para a esquerda. Os subtópicos de
+// cada tópico se abrem para fora, centralizados na altura do tópico.
+// `alturas` traz a altura real de cada card (medida no navegador), para que
+// nenhum texto fique cortado.
+function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, number>) {
+  const larguraLado = SUB_W + GAP_SUB + NODE_W + GAP_TRONCO;
+  const largura = larguraLado * 2 + PAD * 2;
+  const troncoX = largura / 2;
 
-  return quantidade;
+  const alturaRaiz = alturas["raiz"] ?? ROOT_H;
+  const raiz: Pos = { x: troncoX - ROOT_W / 2, y: PAD, w: ROOT_W, h: alturaRaiz };
+  const posicoes: Record<string, Pos> = {};
+  const lados: Record<number, Lado> = {};
+  const centros: Record<number, number> = {};
+
+  const inicio = PAD + alturaRaiz + ROW_GAP;
+  const cursor: Record<Lado, number> = { esq: inicio, dir: inicio };
+  let cyAnterior = inicio + NODE_H / 2 - PASSO_MIN;
+  let alturaMax = inicio + NODE_H;
+
+  topicos.forEach((t, i) => {
+    const lado: Lado = i % 2 === 0 ? "dir" : "esq";
+    const alturaTopico = alturas[`t-${t.id_topico}`] ?? NODE_H;
+    const alturasSubs = t.subitens.map((s) => alturas[`s-${s.id_subitem}`] ?? SUB_H);
+    const alturaSubs =
+      alturasSubs.reduce((acc, h) => acc + h, 0) + Math.max(0, alturasSubs.length - 1) * SUB_GAP;
+    const alturaBloco = Math.max(alturaTopico, alturaSubs);
+
+    // Cada lado tem sua própria fila, mas a ordem de cima para baixo é mantida
+    const cy = Math.max(cursor[lado] + alturaBloco / 2, cyAnterior + PASSO_MIN);
+    cyAnterior = cy;
+    cursor[lado] = cy + alturaBloco / 2 + GAP_Y;
+    alturaMax = Math.max(alturaMax, cy + alturaBloco / 2);
+
+    lados[t.id_topico] = lado;
+    centros[t.id_topico] = cy;
+
+    const x = lado === "dir" ? troncoX + GAP_TRONCO : troncoX - GAP_TRONCO - NODE_W;
+    posicoes[`t-${t.id_topico}`] = { x, y: cy - alturaTopico / 2, w: NODE_W, h: alturaTopico };
+
+    const subX = lado === "dir" ? x + NODE_W + GAP_SUB : x - GAP_SUB - SUB_W;
+    let yAtual = cy - alturaSubs / 2;
+    t.subitens.forEach((s, j) => {
+      posicoes[`s-${s.id_subitem}`] = { x: subX, y: yAtual, w: SUB_W, h: alturasSubs[j] };
+      yAtual += alturasSubs[j] + SUB_GAP;
+    });
+  });
+
+  return {
+    raiz,
+    posicoes,
+    lados,
+    centros,
+    troncoX,
+    fimTronco: topicos.length > 0 ? cyAnterior : raiz.y + raiz.h,
+    largura,
+    altura: alturaMax + PAD,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -105,218 +182,509 @@ function Navbar() {
 }
 
 // ---------------------------------------------------------------------------
-// Carrossel de subtópicos + card de conteúdo do subtópico selecionado
+// Nós do mapa
 // ---------------------------------------------------------------------------
 
-type Subitem = TopicoComProgresso["subitens"][number];
+// Mede a altura real do card e avisa a página, que recalcula o layout
+function useMedirAltura(chave: string, aoMedir: (chave: string, altura: number) => void) {
+  const ref = useRef<HTMLButtonElement>(null);
 
-function BadgeStatus({ estudado }: { estudado: boolean }) {
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const medir = () => aoMedir(chave, el.offsetHeight);
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => observador.disconnect();
+  }, [chave, aoMedir]);
+
+  return ref;
+}
+
+function NoRaiz({
+  pos,
+  titulo,
+  texto,
+  percentual,
+  selecionado,
+  onClick,
+  aoMedir,
+}: {
+  pos: Pos;
+  titulo: string;
+  texto: string;
+  percentual: number;
+  selecionado: boolean;
+  onClick: () => void;
+  aoMedir: (chave: string, altura: number) => void;
+}) {
+  const ref = useMedirAltura("raiz", aoMedir);
   return (
-    <span
-      className={`inline-flex w-fit items-center gap-1 rounded-full px-2 py-0.5 text-xs font-medium ${
-        estudado ? "bg-emerald-100 text-emerald-800" : "bg-gray-100 text-gray-700"
-      }`}
+    <button
+      ref={ref}
+      id="no-raiz"
+      type="button"
+      onClick={onClick}
+      aria-pressed={selecionado}
+      title={titulo}
+      className="absolute flex items-center gap-3 rounded-2xl px-4 py-3 text-left text-white shadow-md transition-shadow hover:shadow-lg"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: pos.w,
+        minHeight: ROOT_H,
+        backgroundColor: COR_ACCENT,
+        boxShadow: selecionado ? `0 0 0 4px ${COR_LAVANDA_BORDA}` : undefined,
+      }}
     >
-      {estudado && <Check size={12} />}
-      {estudado ? "Concluído" : "Disponível"}
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10">
+        <IconeDaTrilha texto={texto} tamanho={22} />
+      </span>
+      <span className="min-w-0">
+        <span className="block break-words text-sm font-bold leading-snug">{titulo}</span>
+        <span className="mt-0.5 block text-[11px] text-white/70">{percentual}% concluído</span>
+      </span>
+    </button>
+  );
+}
+
+function NoTopico({
+  pos,
+  indice,
+  topico,
+  estado,
+  selecionado,
+  onClick,
+  aoMedir,
+}: {
+  pos: Pos;
+  indice: number;
+  topico: TopicoComProgresso;
+  estado: Estado;
+  selecionado: boolean;
+  onClick: () => void;
+  aoMedir: (chave: string, altura: number) => void;
+}) {
+  const chave = `t-${topico.id_topico}`;
+  const ref = useMedirAltura(chave, aoMedir);
+  const estilo = ESTILO_ESTADO[estado];
+  const total = topico.subitens.length;
+  const feitos = topico.subitens.filter((s) => s.estudado).length;
+
+  return (
+    <button
+      ref={ref}
+      id={`no-${chave}`}
+      type="button"
+      onClick={onClick}
+      aria-pressed={selecionado}
+      title={topico.titulo}
+      className="absolute flex flex-col justify-between gap-1.5 rounded-xl border-2 p-3 text-left shadow-sm transition-shadow hover:shadow-md"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: pos.w,
+        minHeight: NODE_H,
+        borderColor: estilo.borda,
+        backgroundColor: estilo.fundo,
+        boxShadow: selecionado ? `0 0 0 4px ${COR_LAVANDA_BORDA}` : undefined,
+      }}
+    >
+      {estado === "atual" && (
+        <span
+          className="absolute -top-3 right-3 inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold text-white"
+          style={{ backgroundColor: COR_SELECAO }}
+        >
+          <MapPin size={10} />
+          Você está aqui
+        </span>
+      )}
+
+      <span className="flex items-center justify-between">
+        <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: COR_ACCENT }}>
+          Etapa {indice + 1}
+        </span>
+        {estado === "concluido" && (
+          <span
+            className="flex h-5 w-5 items-center justify-center rounded-full text-white"
+            style={{ backgroundColor: COR_CONCLUIDO }}
+          >
+            <Check size={12} />
+          </span>
+        )}
+      </span>
+
+      <span className="break-words text-sm font-semibold leading-snug text-gray-900">
+        {topico.titulo}
+      </span>
+
+      <span className="text-[11px] text-gray-600">
+        {total > 0 ? `${feitos}/${total} subtópicos` : "Sem subtópicos"}
+      </span>
+    </button>
+  );
+}
+
+function NoSubtopico({
+  pos,
+  sub,
+  selecionado,
+  onClick,
+  aoMedir,
+}: {
+  pos: Pos;
+  sub: Subitem;
+  selecionado: boolean;
+  onClick: () => void;
+  aoMedir: (chave: string, altura: number) => void;
+}) {
+  const chave = `s-${sub.id_subitem}`;
+  const ref = useMedirAltura(chave, aoMedir);
+
+  return (
+    <button
+      ref={ref}
+      id={`no-${chave}`}
+      type="button"
+      onClick={onClick}
+      aria-pressed={selecionado}
+      title={sub.titulo}
+      className="absolute flex items-center gap-2 rounded-lg border px-2.5 py-2 text-left transition-shadow hover:shadow-md"
+      style={{
+        left: pos.x,
+        top: pos.y,
+        width: pos.w,
+        minHeight: SUB_H,
+        borderColor: sub.estudado ? COR_CONCLUIDO : "#d5d8ec",
+        backgroundColor: sub.estudado ? "#ecfdf5" : "#ffffff",
+        boxShadow: selecionado ? `0 0 0 3px ${COR_LAVANDA_BORDA}` : undefined,
+      }}
+    >
+      <span
+        className="flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2"
+        style={{
+          borderColor: sub.estudado ? COR_CONCLUIDO : "#9ca3af",
+          backgroundColor: sub.estudado ? COR_CONCLUIDO : "#ffffff",
+        }}
+      >
+        {sub.estudado && <Check size={12} className="text-white" />}
+      </span>
+      <span className="min-w-0 break-words text-[13px] font-medium leading-snug text-gray-900">
+        {sub.titulo}
+      </span>
+    </button>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Painel de detalhes (aparece ao clicar em um nó)
+// ---------------------------------------------------------------------------
+
+function BadgeStatus({ estado }: { estado: Estado }) {
+  if (estado === "concluido") {
+    return (
+      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
+        <Check size={12} />
+        Concluído
+      </span>
+    );
+  }
+  if (estado === "atual") {
+    return (
+      <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
+        Em andamento
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
+      Disponível
     </span>
   );
 }
 
-function CarrosselSubtopicos({
-  subitens,
-  onToggle,
-}: {
-  subitens: Subitem[];
-  onToggle: (id_subitem: number, estudado: boolean) => void;
-}) {
-  const tituloId = useId();
-  const porPagina = useSubtopicosPorPagina();
-  const total = subitens.length;
-  const concluidos = subitens.filter((s) => s.estudado).length;
-  const percentual = total > 0 ? Math.round((concluidos / total) * 100) : 0;
-
-  // Começa no primeiro subtópico ainda não estudado (ou no primeiro, se tudo estiver concluído)
-  const [selecionadoId, setSelecionadoId] = useState<number | null>(
-    () => (subitens.find((s) => !s.estudado) ?? subitens[0])?.id_subitem ?? null
+function Etiqueta({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-sky-800">
+      {children}
+    </span>
   );
-  // Âncora da página: o carrossel sempre mostra a página que contém este índice
-  const [ancora, setAncora] = useState(() => {
-    const idx = subitens.findIndex((s) => !s.estudado);
-    return idx >= 0 ? idx : 0;
-  });
+}
 
-  const selecionado = subitens.find((s) => s.id_subitem === selecionadoId) ?? subitens[0];
-  const idxSelecionado = subitens.indexOf(selecionado);
+function SecaoResumo({ texto }: { texto?: string | null }) {
+  if (!texto) return null;
+  return (
+    <div
+      className="mt-4 rounded-lg border-l-4 p-3"
+      style={{ backgroundColor: COR_LAVANDA_BG, borderLeftColor: COR_SELECAO }}
+    >
+      <p className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: COR_ACCENT }}>
+        Em resumo
+      </p>
+      <p className="whitespace-pre-line text-sm leading-relaxed text-gray-700">{texto}</p>
+    </div>
+  );
+}
 
-  const inicio = Math.floor(Math.min(ancora, Math.max(total - 1, 0)) / porPagina) * porPagina;
-  const fim = Math.min(inicio + porPagina, total);
-  const visiveis = subitens.slice(inicio, fim);
-  const temPaginacao = total > porPagina;
+function SecaoRecursos({ tipo, id }: { tipo: "topico" | "subitem"; id: number }) {
+  return (
+    <div className="mt-5">
+      <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900">
+        <BookOpen size={16} style={{ color: COR_ACCENT }} />
+        Recursos para aprender
+      </h4>
+      {/* key força o recarregamento dos recursos ao trocar de nó */}
+      <RecursosBadge key={`${tipo}-${id}`} tipo={tipo} id={id} readOnly />
+    </div>
+  );
+}
+
+function SecaoAnotar({ titulo, rotulo }: { titulo: string; rotulo: string }) {
+  return (
+    <div className="mt-5 rounded-lg border p-3" style={{ borderColor: COR_LAVANDA_BORDA }}>
+      <p className="text-sm font-semibold text-gray-900">Para fixar</p>
+      <p className="mt-1 text-sm leading-snug text-gray-600">
+        Explique “{titulo}” com as suas palavras e guarde no seu caderno.
+      </p>
+      <Link
+        href={`${ROTA_CADERNOS}?assunto=${encodeURIComponent(titulo)}`}
+        className="mt-3 inline-flex items-center gap-2 rounded-full border bg-white px-4 py-2 text-sm font-semibold transition-colors hover:bg-gray-50"
+        style={{ borderColor: COR_ACCENT, color: COR_ACCENT }}
+      >
+        <Pencil size={14} />
+        {rotulo}
+      </Link>
+    </div>
+  );
+}
+
+function BotaoConcluir({ concluido, onClick, rotulo }: { concluido: boolean; onClick: () => void; rotulo: string }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className="mt-5 w-full rounded-full px-4 py-2.5 text-sm font-semibold transition-colors"
+      style={
+        concluido
+          ? { backgroundColor: "#ffffff", color: COR_ACCENT, border: `1px solid ${COR_ACCENT}` }
+          : { backgroundColor: COR_ACCENT, color: "#ffffff", border: `1px solid ${COR_ACCENT}` }
+      }
+    >
+      {concluido ? `Desmarcar ${rotulo}` : `Marcar ${rotulo} como concluído`}
+    </button>
+  );
+}
+
+function PainelDetalhe({
+  selecao,
+  roadmap,
+  topicos,
+  etapaAtualId,
+  percentual,
+  onSelecionar,
+  onToggleTopico,
+  onToggleSubitem,
+  onContinuar,
+}: {
+  selecao: Selecao;
+  roadmap: Roadmap;
+  topicos: TopicoComProgresso[];
+  etapaAtualId: number | null;
+  percentual: number;
+  onSelecionar: (s: Selecao) => void;
+  onToggleTopico: (id_topico: number, estudado: boolean) => void;
+  onToggleSubitem: (id_topico: number, id_subitem: number, estudado: boolean) => void;
+  onContinuar: () => void;
+}) {
+  const idTopicoSel =
+    selecao.tipo === "topico" ? selecao.id : selecao.tipo === "subitem" ? selecao.idTopico : null;
+  const topico = topicos.find((t) => t.id_topico === idTopicoSel);
+  const sub =
+    selecao.tipo === "subitem"
+      ? topico?.subitens.find((s) => s.id_subitem === selecao.id)
+      : undefined;
+  const idxTopico = topico ? topicos.indexOf(topico) : -1;
+
+  // ----- Subtópico -----
+  if (topico && sub) {
+    const idxSub = topico.subitens.indexOf(sub);
+    const proximo = topico.subitens[idxSub + 1];
+    return (
+      <div>
+        <button
+          type="button"
+          onClick={() => onSelecionar({ tipo: "topico", id: topico.id_topico })}
+          className="mb-3 inline-flex items-center gap-1 text-xs text-gray-500 hover:text-gray-800"
+        >
+          Etapa {idxTopico + 1}: {topico.titulo}
+          <ChevronRight size={12} />
+        </button>
+
+        <div className="flex items-center justify-between gap-2">
+          <Etiqueta>Subtópico {doisDigitos(idxSub + 1)}</Etiqueta>
+          <BadgeStatus estado={sub.estudado ? "concluido" : "disponivel"} />
+        </div>
+        <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
+          {sub.titulo}
+        </h3>
+
+        <SecaoResumo texto={sub.descricao} />
+        <SecaoRecursos tipo="subitem" id={sub.id_subitem} />
+        <SecaoAnotar titulo={sub.titulo} rotulo="Anotar sobre este subtópico" />
+
+        <BotaoConcluir
+          concluido={sub.estudado}
+          rotulo="subtópico"
+          onClick={() => onToggleSubitem(topico.id_topico, sub.id_subitem, !sub.estudado)}
+        />
+        {proximo && (
+          <button
+            type="button"
+            onClick={() =>
+              onSelecionar({ tipo: "subitem", id: proximo.id_subitem, idTopico: topico.id_topico })
+            }
+            className="mt-2 inline-flex w-full items-center justify-center gap-1 rounded-full px-4 py-2 text-sm text-gray-600 hover:bg-gray-50"
+          >
+            Próximo subtópico
+            <ChevronRight size={16} />
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  // ----- Tópico (etapa) -----
+  if (topico) {
+    const estado = estadoDoTopico(topico, etapaAtualId);
+    const feitos = topico.subitens.filter((s) => s.estudado).length;
+    return (
+      <div>
+        <div className="flex items-center justify-between gap-2">
+          <Etiqueta>Etapa {idxTopico + 1}</Etiqueta>
+          <BadgeStatus estado={estado} />
+        </div>
+        <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
+          {topico.titulo}
+        </h3>
+
+        <SecaoResumo texto={topico.descricao} />
+        <SecaoRecursos tipo="topico" id={topico.id_topico} />
+
+        {topico.subitens.length > 0 && (
+          <div className="mt-5">
+            <h4 className="mb-2 flex items-center justify-between text-sm font-semibold text-gray-900">
+              Subtópicos
+              <span className="text-xs font-medium text-gray-500">
+                {feitos}/{topico.subitens.length}
+              </span>
+            </h4>
+            <ul className="space-y-1.5">
+              {topico.subitens.map((s, i) => (
+                <li key={s.id_subitem}>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onSelecionar({ tipo: "subitem", id: s.id_subitem, idTopico: topico.id_topico })
+                    }
+                    className="flex w-full items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-sm transition-colors hover:border-[#8f89e0]"
+                    style={{ borderColor: "#e4e1f5" }}
+                  >
+                    <span
+                      className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2"
+                      style={{
+                        borderColor: s.estudado ? COR_CONCLUIDO : "#9ca3af",
+                        backgroundColor: s.estudado ? COR_CONCLUIDO : "#ffffff",
+                      }}
+                    >
+                      {s.estudado && <Check size={10} className="text-white" />}
+                    </span>
+                    <span className="text-xs text-gray-500">{doisDigitos(i + 1)}</span>
+                    <span className="text-gray-900">{s.titulo}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+        <SecaoAnotar titulo={topico.titulo} rotulo="Anotar sobre esta etapa" />
+        <BotaoConcluir
+          concluido={topico.estudado}
+          rotulo="etapa"
+          onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
+        />
+      </div>
+    );
+  }
+
+  // ----- Raiz (visão geral da trilha) -----
+  const etapasConcluidas = topicos.filter((t) => t.estudado).length;
+  const totalSub = topicos.reduce((acc, t) => acc + t.subitens.length, 0);
+  const subConcluidos = topicos.reduce((acc, t) => acc + t.subitens.filter((s) => s.estudado).length, 0);
 
   return (
-    <section
-      aria-labelledby={tituloId}
-      className="overflow-hidden rounded-xl border bg-white shadow-sm"
-      style={{ borderColor: COR_LAVANDA_BORDA }}
-    >
-      {/* Faixa de título: marca onde começam os subtópicos */}
-      <div className="px-4 py-3" style={{ backgroundColor: COR_LAVANDA_BG }}>
-        <div className="flex items-center justify-between gap-3">
-          <h3 id={tituloId} className="text-sm font-semibold" style={{ color: COR_ACCENT }}>
-            Subtópicos da etapa
-          </h3>
-          <span className="text-xs font-medium text-gray-700">
-            {concluidos}/{total} concluídos
-          </span>
-        </div>
-        <div className="mt-2 flex items-center gap-3">
-          <div
-            role="progressbar"
-            aria-label="Progresso dos subtópicos da etapa"
-            aria-valuemin={0}
-            aria-valuemax={100}
-            aria-valuenow={percentual}
-            className="h-1.5 flex-1 overflow-hidden rounded-full"
-            style={{ backgroundColor: COR_LAVANDA_BORDA }}
-          >
-            <div
-              className="h-full rounded-full transition-all duration-500"
-              style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
-            />
-          </div>
-          <span className="w-9 text-right text-xs font-medium text-gray-700">{percentual}%</span>
-        </div>
-      </div>
+    <div>
+      <Etiqueta>Trilha</Etiqueta>
+      <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
+        {roadmap.titulo}
+      </h3>
 
-      <div className="space-y-4 p-4">
-        {/* Conteúdo do subtópico selecionado */}
-        <article
-          aria-live="polite"
-          aria-labelledby={`subtopico-titulo-${selecionado.id_subitem}`}
-          className="rounded-lg border border-l-4 bg-white p-4"
-          style={{ borderColor: COR_LAVANDA_BORDA, borderLeftColor: COR_SELECAO }}
-        >
-          <div className="flex items-center justify-between gap-3">
-            <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-sky-800">
-              Subtópico {doisDigitos(idxSelecionado + 1)}
+      <SecaoResumo texto={roadmap.descricao} />
+
+      <dl className="mt-4 space-y-1.5 text-sm text-gray-600">
+        <div className="flex justify-between">
+          <dt>Progresso</dt>
+          <dd className="font-medium text-gray-800">{percentual}%</dd>
+        </div>
+        <div className="flex justify-between">
+          <dt>Etapas</dt>
+          <dd className="font-medium text-gray-800">
+            {etapasConcluidas}/{topicos.length}
+          </dd>
+        </div>
+        {totalSub > 0 && (
+          <div className="flex justify-between">
+            <dt>Subtópicos estudados</dt>
+            <dd className="font-medium text-gray-800">
+              {subConcluidos}/{totalSub}
+            </dd>
+          </div>
+        )}
+      </dl>
+
+      {roadmap.labels.length > 0 && (
+        <div className="mt-3 flex flex-wrap gap-1.5">
+          {roadmap.labels.map((label) => (
+            <span key={label} className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs text-indigo-700">
+              {label}
             </span>
-            <BadgeStatus estudado={selecionado.estudado} />
-          </div>
-
-          <h4
-            id={`subtopico-titulo-${selecionado.id_subitem}`}
-            className="mt-3 text-lg font-semibold leading-snug text-gray-900"
-          >
-            {selecionado.titulo}
-          </h4>
-          {selecionado.descricao && (
-            <p className="mt-2 max-w-3xl whitespace-pre-line text-[15px] leading-relaxed text-gray-700">
-              {selecionado.descricao}
-            </p>
-          )}
-
-          <div className="mt-4 border-t pt-3" style={{ borderColor: COR_LAVANDA_BORDA }}>
-            <h5 className="mb-1.5 text-sm font-semibold text-gray-900">Recursos de aprendizagem</h5>
-            {/* key força o recarregamento dos recursos ao trocar de subtópico */}
-            <RecursosBadge
-              key={`recursos-${selecionado.id_subitem}`}
-              tipo="subitem"
-              id={selecionado.id_subitem}
-              readOnly
-            />
-          </div>
-        </article>
-
-        {/* Seletor de subtópicos */}
-        <div>
-          <div
-            role="group"
-            aria-label="Escolher subtópico"
-            className="grid gap-2.5"
-            style={{ gridTemplateColumns: `repeat(${porPagina}, minmax(0, 1fr))` }}
-          >
-            {visiveis.map((sub, i) => {
-              const idx = inicio + i;
-              const ativo = sub.id_subitem === selecionado.id_subitem;
-
-              return (
-                <div key={sub.id_subitem} className="relative">
-                  <button
-                    type="button"
-                    aria-pressed={ativo}
-                    onClick={() => setSelecionadoId(sub.id_subitem)}
-                    className={`flex h-full min-h-[5.5rem] w-full flex-col rounded-lg border p-3 pr-11 text-left transition-colors hover:border-[#8f89e0] ${
-                      ativo ? "ring-1 ring-[#8f89e0]" : ""
-                    }`}
-                    style={{
-                      backgroundColor: ativo ? COR_LAVANDA_BG : "#ffffff",
-                      borderColor: ativo ? COR_SELECAO : "#e4e1f5",
-                    }}
-                  >
-                    <span className="text-xs font-medium text-gray-600">{doisDigitos(idx + 1)}</span>
-                    <span className="mt-1 text-sm font-semibold leading-snug text-gray-900">
-                      {sub.titulo}
-                    </span>
-                  </button>
-
-                  {/* Botão de concluir fora do botão de seleção, para não aninhar elementos clicáveis */}
-                  <button
-                    type="button"
-                    aria-pressed={sub.estudado}
-                    aria-label={
-                      sub.estudado
-                        ? `Marcar "${sub.titulo}" como não estudado`
-                        : `Marcar "${sub.titulo}" como estudado`
-                    }
-                    title={sub.estudado ? "Marcar como não estudado" : "Marcar como estudado"}
-                    onClick={() => onToggle(sub.id_subitem, !sub.estudado)}
-                    className="absolute right-2.5 top-2.5 flex h-7 w-7 cursor-pointer items-center justify-center rounded-full border-2 transition-colors"
-                    style={{
-                      backgroundColor: sub.estudado ? COR_ACCENT : "#ffffff",
-                      borderColor: sub.estudado ? COR_ACCENT : "#9ca3af",
-                    }}
-                  >
-                    {sub.estudado && <Check size={14} className="text-white" />}
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Navegação do carrossel */}
-          {temPaginacao && (
-            <div className="mt-3 flex items-center justify-between gap-3">
-              <button
-                type="button"
-                onClick={() => setAncora(Math.max(0, inicio - porPagina))}
-                disabled={inicio === 0}
-                className="inline-flex items-center gap-1 rounded-full border bg-white px-3 py-1.5 text-sm text-gray-700 transition-colors hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40"
-                style={{ borderColor: COR_LAVANDA_BORDA }}
-              >
-                <ChevronLeft size={16} />
-                Anterior
-              </button>
-
-              <span className="text-xs text-gray-600" aria-live="polite">
-                {fim - inicio > 1 ? `${inicio + 1}–${fim}` : inicio + 1} de {total} subtópicos
-              </span>
-
-              <button
-                type="button"
-                onClick={() => setAncora(inicio + porPagina)}
-                disabled={fim >= total}
-                className="inline-flex items-center gap-1 rounded-full px-4 py-1.5 text-sm font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-40"
-                style={{ backgroundColor: COR_ACCENT }}
-              >
-                Próximos
-                <ChevronRight size={16} />
-              </button>
-            </div>
-          )}
+          ))}
         </div>
-      </div>
-    </section>
+      )}
+
+      <p className="mt-5 text-sm leading-snug text-gray-500">
+        Clique em uma etapa ou subtópico do mapa para ver o resumo, os recursos e anotar o que aprendeu.
+      </p>
+
+      {etapaAtualId !== null ? (
+        <button
+          type="button"
+          onClick={onContinuar}
+          className="mt-4 inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white"
+          style={{ backgroundColor: COR_ACCENT }}
+        >
+          <Rocket size={16} />
+          Continuar de onde parou
+        </button>
+      ) : (
+        topicos.length > 0 && (
+          <p className="mt-4 text-sm font-medium text-emerald-700">
+            Você concluiu todas as etapas. Parabéns!
+          </p>
+        )
+      )}
+    </div>
   );
 }
 
@@ -334,9 +702,10 @@ export default function RoadmapDetalheClientPage() {
   const [erro, setErro] = useState<string | null>(null);
   const [metaAtualizando, setMetaAtualizando] = useState(false);
 
-  // Etapas abertas (a etapa atual abre sozinha na primeira carga)
-  const [abertas, setAbertas] = useState<number[]>([]);
-  const abertasIniciadas = useRef(false);
+  const [selecao, setSelecao] = useState<Selecao>({ tipo: "raiz" });
+  const [alturas, setAlturas] = useState<Record<string, number>>({});
+  const selecaoIniciada = useRef(false);
+  const painelRef = useRef<HTMLElement>(null);
 
   useEffect(() => {
     if (!roadmapId) return;
@@ -349,17 +718,38 @@ export default function RoadmapDetalheClientPage() {
       .finally(() => setLoading(false));
   }, [roadmapId]);
 
+  // Na primeira carga, já deixa a etapa atual selecionada
   useEffect(() => {
-    if (abertasIniciadas.current || topicos.length === 0) return;
-    abertasIniciadas.current = true;
+    if (selecaoIniciada.current || topicos.length === 0) return;
+    selecaoIniciada.current = true;
     const atual = topicos.find((t) => !t.estudado);
-    if (atual) setAbertas([atual.id_topico]);
+    if (atual) setSelecao({ tipo: "topico", id: atual.id_topico });
   }, [topicos]);
 
-  const alternarAberta = (id_topico: number) =>
-    setAbertas((prev) =>
-      prev.includes(id_topico) ? prev.filter((id) => id !== id_topico) : [...prev, id_topico]
-    );
+  // Guarda a altura real de cada card; o layout é recalculado quando ela muda
+  const aoMedir = useCallback((chave: string, altura: number) => {
+    setAlturas((prev) => (prev[chave] === altura ? prev : { ...prev, [chave]: altura }));
+  }, []);
+
+  const layout = useMemo(() => calcularLayout(topicos, alturas), [topicos, alturas]);
+
+  // Clique no mapa: quando o painel fica abaixo do mapa, leva até ele
+  const selecionarNoMapa = (nova: Selecao) => {
+    setSelecao(nova);
+    if (typeof window !== "undefined" && window.innerWidth < 1280) {
+      painelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+    }
+  };
+
+  // Clique no painel: leva a tela até o nó escolhido
+  const selecionarNoPainel = (nova: Selecao) => {
+    setSelecao(nova);
+    const idNo =
+      nova.tipo === "raiz" ? "no-raiz" : nova.tipo === "topico" ? `no-t-${nova.id}` : `no-s-${nova.id}`;
+    document
+      .getElementById(idNo)
+      ?.scrollIntoView({ behavior: "smooth", block: "center", inline: "center" });
+  };
 
   const handleToggleTopico = async (id_topico: number, estudado: boolean) => {
     setTopicos((prev) =>
@@ -425,17 +815,10 @@ export default function RoadmapDetalheClientPage() {
 
   // A etapa atual é a primeira que ainda não foi concluída
   const etapaAtualId = topicos.find((t) => !t.estudado)?.id_topico ?? null;
-  const etapasConcluidas = topicos.filter((t) => t.estudado).length;
-  const totalSubtopicos = topicos.reduce((acc, t) => acc + t.subitens.length, 0);
 
   const continuarDeOndeParou = () => {
     if (etapaAtualId === null) return;
-    setAbertas((prev) => (prev.includes(etapaAtualId) ? prev : [...prev, etapaAtualId]));
-    setTimeout(() => {
-      document
-        .getElementById(`etapa-${etapaAtualId}`)
-        ?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }, 50);
+    selecionarNoPainel({ tipo: "topico", id: etapaAtualId });
   };
 
   if (loading) {
@@ -471,9 +854,46 @@ export default function RoadmapDetalheClientPage() {
     );
   }
 
+  const textoIcone = `${roadmap.titulo} ${roadmap.labels.join(" ")}`;
+  const { raiz, posicoes } = layout;
+
+  // Linhas de ligação entre os nós (SVG)
+  const { troncoX, fimTronco, lados, centros } = layout;
+  const ligacoes: { d: string; feito: boolean; chave: string }[] = [];
+
+  topicos.forEach((t) => {
+    const tp = posicoes[`t-${t.id_topico}`];
+    if (!tp) return;
+    const lado = lados[t.id_topico];
+    const cy = centros[t.id_topico];
+
+    // Tronco -> tópico (traço horizontal curto)
+    const xTopico = lado === "dir" ? tp.x : tp.x + tp.w;
+    ligacoes.push({ chave: `tr-t-${t.id_topico}`, d: `M ${troncoX} ${cy} H ${xTopico}`, feito: t.estudado });
+
+    // Tópico -> subtópicos (linhas retas abrindo para fora)
+    const xSaida = lado === "dir" ? tp.x + tp.w : tp.x;
+    t.subitens.forEach((s) => {
+      const sp = posicoes[`s-${s.id_subitem}`];
+      if (!sp) return;
+      const xEntrada = lado === "dir" ? sp.x : sp.x + sp.w;
+      const sy = sp.y + sp.h / 2;
+      ligacoes.push({
+        chave: `t-s-${s.id_subitem}`,
+        d: `M ${xSaida} ${cy} L ${xEntrada} ${sy}`,
+        feito: s.estudado,
+      });
+    });
+  });
+  // Linhas concluídas por último, para ficarem por cima das cinzas
+  ligacoes.sort((a, b) => Number(a.feito) - Number(b.feito));
+
+  // Tronco: cinza até o fim e verde até o último tópico concluído
+  const concluidos = topicos.filter((t) => t.estudado).map((t) => centros[t.id_topico]);
+  const fimConcluido = concluidos.length > 0 ? Math.max(...concluidos) : null;
+
   return (
     <div className="relative min-h-screen overflow-hidden" style={{ backgroundColor: COR_BG_PAGINA }}>
-      {/* Manchas decorativas de fundo */}
       <div
         className="pointer-events-none absolute -left-24 top-40 h-72 w-72 rounded-full bg-indigo-200/30 blur-3xl"
         aria-hidden="true"
@@ -485,315 +905,199 @@ export default function RoadmapDetalheClientPage() {
 
       <Navbar />
 
-      <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10">
+      <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {/* Cabeçalho da trilha */}
-        <section className="mb-10 flex flex-col gap-6 lg:flex-row lg:items-start lg:justify-between">
-          <div className="flex min-w-0 flex-1 items-start gap-5">
-            <span
-              className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
-              style={{ backgroundColor: COR_ACCENT }}
+        <section className="mb-6 flex items-start gap-5">
+          <span
+            className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
+            style={{ backgroundColor: COR_ACCENT }}
+          >
+            <IconeDaTrilha texto={textoIcone} tamanho={26} />
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <h1 className="text-3xl font-bold leading-tight text-gray-900">{roadmap.titulo}</h1>
+            <button
+              type="button"
+              aria-pressed={Boolean(roadmap.meta)}
+              disabled={metaAtualizando}
+              onClick={handleAlternarMeta}
+              className={`mt-2 inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-wait disabled:opacity-60 ${
+                roadmap.meta
+                  ? "border-[#d8c98f] bg-white/60 text-gray-600 hover:bg-white"
+                  : "border-transparent text-gray-500 hover:border-[#d8c98f] hover:bg-white/60 hover:text-gray-700"
+              }`}
             >
-              <IconeDaTrilha texto={`${roadmap.titulo} ${roadmap.labels.join(" ")}`} />
-            </span>
+              {roadmap.meta ? <Check size={16} /> : <Plus size={16} />}
+              {metaAtualizando
+                ? "Salvando..."
+                : roadmap.meta
+                  ? "Remover das minhas metas"
+                  : "Adicionar às minhas metas"}
+            </button>
 
-            <div className="min-w-0 flex-1">
-              <h1 className="text-3xl font-bold leading-tight text-gray-900">{roadmap.titulo}</h1>
-              <button
-                type="button"
-                aria-pressed={Boolean(roadmap.meta)}
-                disabled={metaAtualizando}
-                onClick={handleAlternarMeta}
-                className={`mt-3 inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors disabled:cursor-wait disabled:opacity-60 ${
-                  roadmap.meta
-                    ? "border-[#d8c98f] bg-white/60 text-gray-600 hover:bg-white"
-                    : "border-transparent text-gray-500 hover:border-[#d8c98f] hover:bg-white/60 hover:text-gray-700"
-                }`}
-              >
-                {roadmap.meta ? <Check size={16} /> : <Plus size={16} />}
-                {metaAtualizando
-                  ? "Salvando..."
-                  : roadmap.meta
-                    ? "Remover das minhas metas"
-                    : "Adicionar às minhas metas"}
-              </button>
-              {roadmap.descricao && (
-                <p className="mt-1.5 max-w-2xl whitespace-pre-line text-base leading-relaxed text-gray-700">
-                  {roadmap.descricao}
-                </p>
-              )}
-
-              {totalItens > 0 && (
-                <div className="mt-4 max-w-md">
-                  <div className="mb-1.5 flex items-center justify-between text-sm text-gray-500">
-                    <span>Progresso da trilha</span>
-                    <span className="font-semibold" style={{ color: COR_ACCENT }}>
-                      {percentual}%
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={percentual}
-                    className="h-2 overflow-hidden rounded-full"
-                    style={{ backgroundColor: COR_BORDA }}
-                  >
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
-                    />
-                  </div>
+            {totalItens > 0 && (
+              <div className="mt-3 max-w-md">
+                <div className="mb-1.5 flex items-center justify-between text-sm text-gray-500">
+                  <span>Progresso da trilha</span>
+                  <span className="font-semibold" style={{ color: COR_ACCENT }}>
+                    {percentual}%
+                  </span>
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Cartão motivacional */}
-          <div className="hidden shrink-0 -rotate-2 items-center gap-3 rounded-2xl border border-[#ece3c6] bg-white/80 px-5 py-4 shadow-md lg:flex">
-            <Sparkles size={22} className="text-indigo-500" />
-            <p className="max-w-[11rem] text-sm italic leading-snug text-gray-700">
-              {mensagemMotivacional(percentual)}
-            </p>
+                <div
+                  role="progressbar"
+                  aria-label="Progresso da trilha"
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-valuenow={percentual}
+                  className="h-2 overflow-hidden rounded-full"
+                  style={{ backgroundColor: COR_BORDA }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
+                  />
+                </div>
+              </div>
+            )}
           </div>
         </section>
 
         {erro && <p className="mb-4 text-center text-sm text-red-500">{erro}</p>}
 
-        <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_17rem]">
-          {/* Linha do tempo das etapas */}
-          <div>
-            {topicos.length === 0 ? (
-              <p className="text-center text-gray-400">Nenhum tópico disponível ainda.</p>
-            ) : (
-              <div className="flex flex-col gap-8">
-                {topicos.map((topico, idx) => {
-                  const ultimaEtapa = idx === topicos.length - 1;
-                  const aberta = abertas.includes(topico.id_topico);
-                  const ehAtual = topico.id_topico === etapaAtualId;
+        {topicos.length === 0 ? (
+          <p className="text-center text-gray-400">Nenhum tópico disponível ainda.</p>
+        ) : (
+          <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_21rem]">
+            {/* Mapa em árvore */}
+            <section aria-label="Mapa da trilha" className="min-w-0">
+              {/* Legenda e atalho */}
+              <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+                <ul className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-gray-600">
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: COR_CONCLUIDO }} />
+                    Concluída
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded-full" style={{ backgroundColor: COR_SELECAO }} />
+                    Em andamento
+                  </li>
+                  <li className="flex items-center gap-1.5">
+                    <span className="h-3 w-3 rounded-full border-2" style={{ borderColor: "#b8bcdc" }} />
+                    Disponível
+                  </li>
+                </ul>
 
-                  return (
-                    <div
-                      key={topico.id_topico}
-                      id={`etapa-${topico.id_topico}`}
-                      className="relative scroll-mt-24 pl-16"
-                    >
-                      {!ultimaEtapa && (
-                        <div
-                          className="absolute left-5 top-[3.25rem] -bottom-8 w-0.5"
-                          style={{ backgroundColor: COR_LINHA }}
-                        />
-                      )}
-
-                      <button
-                        onClick={() => handleToggleTopico(topico.id_topico, !topico.estudado)}
-                        aria-pressed={topico.estudado}
-                        title={topico.estudado ? "Marcar como não estudado" : "Marcar como estudado"}
-                        className={`absolute left-0 top-3 z-10 flex h-10 w-10 cursor-pointer items-center justify-center rounded-full border-2 transition-all ${
-                          ehAtual ? "ring-4 ring-[#cfc9f7]" : ""
-                        }`}
-                        style={{
-                          backgroundColor: topico.estudado ? COR_ACCENT : COR_BG_PAGINA,
-                          borderColor: COR_ACCENT,
-                        }}
-                      >
-                        {topico.estudado ? (
-                          <Check size={18} className="text-white" />
-                        ) : (
-                          <span className="text-sm font-semibold" style={{ color: COR_ACCENT }}>
-                            {idx + 1}
-                          </span>
-                        )}
-                      </button>
-
-                      <div
-                        className="relative overflow-hidden rounded-2xl border bg-white shadow-sm transition-colors"
-                        style={{ borderColor: aberta ? COR_ACCENT : "#ece3c6" }}
-                      >
-                        {/* Faixa lateral: a etapa aberta é o bloco principal da tela */}
-                        {aberta && (
-                          <span
-                            aria-hidden="true"
-                            className="absolute inset-y-0 left-0 w-1.5"
-                          />
-                        )}
-
-                        {/* Cabeçalho da etapa (abre e fecha) */}
-                        <button
-                          type="button"
-                          aria-expanded={aberta}
-                          aria-controls={`conteudo-${topico.id_topico}`}
-                          onClick={() => alternarAberta(topico.id_topico)}
-                          className="block w-full px-5 pb-2 pt-5 text-left"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="rounded-md bg-sky-100 px-2 py-0.5 text-xs font-semibold uppercase tracking-wide text-sky-800">
-                              etapa {idx + 1}
-                            </span>
-
-                            <span className="flex items-center gap-2">
-                              {topico.estudado ? (
-                                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-                                  <Check size={12} />
-                                  Concluída
-                                </span>
-                              ) : ehAtual ? (
-                                <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-                                  Em andamento
-                                </span>
-                              ) : null}
-                              <ChevronDown
-                                size={20}
-                                className={`text-gray-500 transition-transform ${aberta ? "rotate-180" : ""}`}
-                              />
-                            </span>
-                          </div>
-
-                          <h2
-                            className="mt-3 text-xl font-bold leading-tight sm:text-2xl"
-                            style={{ color: COR_ACCENT }}
-                          >
-                            {topico.titulo}
-                          </h2>
-                          {topico.descricao && (
-                            <p className="mt-2 max-w-3xl whitespace-pre-line text-base leading-relaxed text-gray-700">
-                              {topico.descricao}
-                            </p>
-                          )}
-                        </button>
-
-                        {/* Recursos da etapa (fora do botão para não aninhar elementos clicáveis) */}
-                        <div className="px-5 pb-5">
-                          <RecursosBadge tipo="topico" id={topico.id_topico} readOnly />
-                        </div>
-
-                        {/* Conteúdo da etapa */}
-                        {aberta && (
-                          <div
-                            id={`conteudo-${topico.id_topico}`}
-                            className="border-t px-5 pb-5 pt-5"
-                            style={{ borderColor: COR_LINHA }}
-                          >
-                            {topico.subitens.length > 0 ? (
-                              <CarrosselSubtopicos
-                                subitens={topico.subitens}
-                                onToggle={(id_subitem, estudado) =>
-                                  handleToggleSubitem(topico.id_topico, id_subitem, estudado)
-                                }
-                              />
-                            ) : (
-                              <p className="text-sm text-gray-700">
-                                Esta etapa não tem subtópicos. Estude os recursos e marque a etapa como
-                                concluída quando terminar.
-                              </p>
-                            )}
-
-                            {/* Ação da etapa, fora da área de subtópicos */}
-                            <div className="mt-5 flex justify-end">
-                              <button
-                                type="button"
-                                onClick={() => handleToggleTopico(topico.id_topico, !topico.estudado)}
-                                className="rounded-full border bg-white px-4 py-2 text-sm font-semibold transition-colors hover:bg-gray-50"
-                                style={{ borderColor: COR_ACCENT, color: COR_ACCENT }}
-                              >
-                                {topico.estudado ? "Desmarcar etapa" : "Marcar etapa como concluída"}
-                              </button>
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {/* Coluna lateral */}
-          <aside className="flex flex-col gap-5 lg:sticky lg:top-24 lg:self-start">
-            <section className="rounded-2xl border border-[#ece3c6] bg-white/80 p-5 shadow-sm">
-              <div className="mb-3 flex items-center justify-between">
-                <h3 className="font-semibold text-gray-900">Sobre esta trilha</h3>
-                <Info size={16} className="text-gray-400" />
-              </div>
-
-              <dl className="space-y-1 text-sm text-gray-600">
-                <div className="flex justify-between">
-                  <dt>Etapas</dt>
-                  <dd className="font-medium text-gray-800">
-                    {etapasConcluidas}/{topicos.length}
-                  </dd>
-                </div>
-                {totalSubtopicos > 0 && (
-                  <div className="flex justify-between">
-                    <dt>Subtópicos estudados</dt>
-                    <dd className="font-medium text-gray-800">
-                      {topicos.reduce((acc, t) => acc + t.subitens.filter((s) => s.estudado).length, 0)}/
-                      {totalSubtopicos}
-                    </dd>
-                  </div>
+                {etapaAtualId !== null && (
+                  <button
+                    type="button"
+                    onClick={continuarDeOndeParou}
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1.5 text-xs font-semibold text-white"
+                    style={{ backgroundColor: COR_ACCENT }}
+                  >
+                    <Rocket size={13} />
+                    Continuar de onde parou
+                  </button>
                 )}
-              </dl>
+              </div>
 
-              {roadmap.labels.length > 0 && (
-                <div className="mt-3 flex flex-wrap gap-1.5">
-                  {roadmap.labels.map((label) => (
-                    <span
-                      key={label}
-                      className="rounded-full bg-indigo-50 px-2.5 py-0.5 text-xs text-indigo-700"
-                    >
-                      {label}
-                    </span>
+              {/* A árvore da trilha, direto sobre a página (rola só em telas estreitas) */}
+              <div className="overflow-x-auto pb-4">
+                <div className="relative mx-auto" style={{ width: layout.largura, height: layout.altura }}>
+                  <svg
+                    width={layout.largura}
+                    height={layout.altura}
+                    className="pointer-events-none absolute inset-0"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d={`M ${troncoX} ${raiz.y + raiz.h} V ${fimTronco}`}
+                      fill="none"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      stroke={COR_LINHA}
+                    />
+                    {fimConcluido !== null && (
+                      <path
+                        d={`M ${troncoX} ${raiz.y + raiz.h} V ${fimConcluido}`}
+                        fill="none"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        stroke={COR_CONCLUIDO}
+                      />
+                    )}
+                    {ligacoes.map((l) => (
+                      <path
+                        key={l.chave}
+                        d={l.d}
+                        fill="none"
+                        strokeWidth={2}
+                        strokeLinecap="round"
+                        stroke={l.feito ? COR_CONCLUIDO : COR_LINHA}
+                      />
+                    ))}
+                  </svg>
+
+                  <NoRaiz
+                    pos={raiz}
+                    titulo={roadmap.titulo}
+                    texto={textoIcone}
+                    percentual={percentual}
+                    selecionado={selecao.tipo === "raiz"}
+                    onClick={() => selecionarNoMapa({ tipo: "raiz" })}
+                    aoMedir={aoMedir}
+                  />
+
+                  {topicos.map((t, i) => (
+                    <div key={t.id_topico}>
+                      <NoTopico
+                        pos={posicoes[`t-${t.id_topico}`]}
+                        indice={i}
+                        topico={t}
+                        estado={estadoDoTopico(t, etapaAtualId)}
+                        selecionado={selecao.tipo === "topico" && selecao.id === t.id_topico}
+                        onClick={() => selecionarNoMapa({ tipo: "topico", id: t.id_topico })}
+                        aoMedir={aoMedir}
+                      />
+                      {t.subitens.map((s) => (
+                        <NoSubtopico
+                          key={s.id_subitem}
+                          pos={posicoes[`s-${s.id_subitem}`]}
+                          sub={s}
+                          selecionado={selecao.tipo === "subitem" && selecao.id === s.id_subitem}
+                          onClick={() =>
+                            selecionarNoMapa({ tipo: "subitem", id: s.id_subitem, idTopico: t.id_topico })
+                          }
+                          aoMedir={aoMedir}
+                        />
+                      ))}
+                    </div>
                   ))}
                 </div>
-              )}
-
-              {topicos.length > 0 && (
-                <>
-                  <p className="mb-2 mt-4 text-sm font-semibold text-gray-900">O que você vai aprender:</p>
-                  <ul className="space-y-1.5">
-                    {topicos.slice(0, 6).map((t) => (
-                      <li key={t.id_topico} className="flex items-center gap-2 text-sm text-gray-600">
-                        <Check
-                          size={14}
-                          className="shrink-0"
-                          style={{ color: t.estudado ? COR_ACCENT : "#c9c3a8" }}
-                        />
-                        <span className={t.estudado ? "text-gray-800" : ""}>{t.titulo}</span>
-                      </li>
-                    ))}
-                    {topicos.length > 6 && (
-                      <li className="pl-6 text-xs text-gray-400">e mais {topicos.length - 6} etapas</li>
-                    )}
-                  </ul>
-                </>
-              )}
+              </div>
             </section>
 
-            <section
-              className="rounded-2xl p-5 text-center text-white shadow-md"
-              style={{ background: `linear-gradient(135deg, ${COR_ACCENT}, #1f237d)` }}
+            {/* Painel de detalhes */}
+            <aside
+              ref={painelRef}
+              aria-live="polite"
+              className="scroll-mt-24 self-start rounded-2xl border bg-white p-5 shadow-sm xl:sticky xl:top-24 xl:max-h-[calc(100vh-7rem)] xl:overflow-y-auto"
+              style={{ borderColor: COR_LAVANDA_BORDA }}
             >
-              <span className="mx-auto mb-3 flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
-                <Rocket size={22} />
-              </span>
-              <p className="text-sm font-medium leading-snug">
-                {etapaAtualId === null && topicos.length > 0
-                  ? "Você concluiu todas as etapas. Parabéns!"
-                  : "Continue estudando e alcance seus objetivos!"}
-              </p>
-              {etapaAtualId !== null && (
-                <button
-                  type="button"
-                  onClick={continuarDeOndeParou}
-                  className="mt-4 w-full rounded-xl bg-white px-4 py-2 text-sm font-semibold transition-colors hover:bg-indigo-50"
-                  style={{ color: COR_ACCENT }}
-                >
-                  Continuar de onde parou
-                </button>
-              )}
-            </section>
-          </aside>
-        </div>
+              <PainelDetalhe
+                selecao={selecao}
+                roadmap={roadmap}
+                topicos={topicos}
+                etapaAtualId={etapaAtualId}
+                percentual={percentual}
+                onSelecionar={selecionarNoPainel}
+                onToggleTopico={handleToggleTopico}
+                onToggleSubitem={handleToggleSubitem}
+                onContinuar={continuarDeOndeParou}
+              />
+            </aside>
+          </div>
+        )}
       </main>
     </div>
   );
