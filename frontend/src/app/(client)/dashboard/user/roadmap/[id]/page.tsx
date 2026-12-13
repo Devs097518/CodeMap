@@ -51,7 +51,7 @@ const SUB_W = 150;
 const SUB_H = 48; // altura mínima do subtópico (cresce conforme o texto)
 const SUB_GAP = 10;
 const GAP_TRONCO = 30; // tronco -> tópico
-const GAP_SUB = 36; // tópico -> subtópicos
+const GAP_SUB = 40; // tópico -> subtópicos
 const GAP_Y = 20; // espaço vertical entre blocos do mesmo lado
 const PASSO_MIN = 76; // distância mínima entre tópicos consecutivos (zigue-zague)
 
@@ -871,8 +871,12 @@ export default function RoadmapDetalheClientPage() {
     const xTopico = lado === "dir" ? tp.x : tp.x + tp.w;
     ligacoes.push({ chave: `tr-t-${t.id_topico}`, d: `M ${troncoX} ${cy} H ${xTopico}`, feito: t.estudado });
 
-    // Tópico -> subtópicos (linhas retas abrindo para fora)
+    // Tópico -> subtópicos: haste curta, barra vertical e um ramo para cada subtópico
     const xSaida = lado === "dir" ? tp.x + tp.w : tp.x;
+    const xBarra = xSaida + (lado === "dir" ? GAP_SUB / 2 : -GAP_SUB / 2);
+    if (t.subitens.length > 0) {
+      ligacoes.push({ chave: `t-haste-${t.id_topico}`, d: `M ${xSaida} ${cy} H ${xBarra}`, feito: t.estudado });
+    }
     t.subitens.forEach((s) => {
       const sp = posicoes[`s-${s.id_subitem}`];
       if (!sp) return;
@@ -880,7 +884,7 @@ export default function RoadmapDetalheClientPage() {
       const sy = sp.y + sp.h / 2;
       ligacoes.push({
         chave: `t-s-${s.id_subitem}`,
-        d: `M ${xSaida} ${cy} L ${xEntrada} ${sy}`,
+        d: `M ${xBarra} ${cy} V ${sy} H ${xEntrada}`,
         feito: s.estudado,
       });
     });
@@ -1015,6 +1019,7 @@ export default function RoadmapDetalheClientPage() {
                       fill="none"
                       strokeWidth={2}
                       strokeLinecap="round"
+                        strokeLinejoin="round"
                       stroke={COR_LINHA}
                     />
                     {fimConcluido !== null && (
@@ -1023,6 +1028,7 @@ export default function RoadmapDetalheClientPage() {
                         fill="none"
                         strokeWidth={2}
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                         stroke={COR_CONCLUIDO}
                       />
                     )}
@@ -1033,6 +1039,7 @@ export default function RoadmapDetalheClientPage() {
                         fill="none"
                         strokeWidth={2}
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                         stroke={l.feito ? COR_CONCLUIDO : COR_LINHA}
                       />
                     ))}
