@@ -123,7 +123,7 @@ describe('criarRoadmap', () => {
 
     expect(db.query).toHaveBeenCalledWith(
       expect.stringContaining('INSERT INTO public.roadmap'),
-      [1, 'Novo', 'x', true]
+      [1, 'Novo', 'x', true, []]
     )
     expect(resultado).toEqual(roadmapCriado)
   })

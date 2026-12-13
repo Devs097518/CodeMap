@@ -105,14 +105,14 @@ describe('nota.routes', () => {
   })
 
   describe('POST /nota/novo', () => {
-    const corpo = { conteudo: 'Escopo léxico', id_caderno: 3, titulo: 'Closures' }
+    const corpo = { conteudo: 'Escopo léxico', id_caderno: 3, titulo: 'Closures', tags: ['JavaScript'] }
 
     it('cria a nota associada ao caderno pai e responde 201', async () => {
       notaService.criarNota.mockResolvedValue(nota)
 
       const res = await request(app).post('/nota/novo').send(corpo)
 
-      expect(notaService.criarNota).toHaveBeenCalledWith('Escopo léxico', 3, 'Closures')
+      expect(notaService.criarNota).toHaveBeenCalledWith('Escopo léxico', 3, 'Closures', ['JavaScript'])
       expect(res.status).toBe(201)
       expect(res.body).toEqual(nota)
     })
@@ -128,7 +128,7 @@ describe('nota.routes', () => {
   })
 
   describe('PUT /nota/editar/:id', () => {
-    const corpo = { conteudo: 'Novo texto', titulo: 'Closures II' }
+    const corpo = { conteudo: 'Novo texto', titulo: 'Closures II', tags: ['JavaScript'] }
 
     it('edita a nota pelo id da rota e responde 200 com o registro atualizado', async () => {
       const atualizada = { ...nota, ...corpo }
@@ -136,7 +136,7 @@ describe('nota.routes', () => {
 
       const res = await request(app).put('/nota/editar/1').send(corpo)
 
-      expect(notaService.editarNota).toHaveBeenCalledWith('1', 'Novo texto', 'Closures II')
+      expect(notaService.editarNota).toHaveBeenCalledWith('1', 'Novo texto', 'Closures II', ['JavaScript'])
       expect(res.status).toBe(200)
       expect(res.body).toEqual(atualizada)
     })
