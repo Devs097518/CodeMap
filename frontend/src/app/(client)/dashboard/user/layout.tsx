@@ -69,7 +69,7 @@ function StaffLayoutContent({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="flex-1 overflow-y-auto bg-gray-50">
+        <main data-roadmap-scroll-container className="min-h-0 flex-1 overflow-y-auto bg-gray-50">
           {children}
         </main>
       </div>

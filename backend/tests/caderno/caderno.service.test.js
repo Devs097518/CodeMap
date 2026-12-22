@@ -29,10 +29,12 @@ describe('caderno.service', () => {
 
       const resultado = await listarCadernos(7)
 
-      expect(db.query).toHaveBeenCalledWith(
-        'SELECT * FROM caderno WHERE id_usuario = $1',
-        [7]
-      )
+      const [query, params] = db.query.mock.calls[0]
+      expect(query).toContain('LEFT JOIN nota n ON n.id_caderno = c.id_caderno')
+      expect(query).toContain('WHERE c.id_usuario = $1')
+      expect(query).toContain('COUNT(n.id_caderno)::int AS total_notas')
+      expect(query).toContain('GROUP BY c.id_caderno ORDER BY c.id_caderno')
+      expect(params).toEqual([7])
       expect(resultado).toEqual([cadernos[0]])
     })
 
@@ -41,7 +43,11 @@ describe('caderno.service', () => {
 
       const resultado = await listarCadernos()
 
-      expect(db.query).toHaveBeenCalledWith('SELECT * FROM caderno', [])
+      const [query, params] = db.query.mock.calls[0]
+      expect(query).toContain('LEFT JOIN nota n ON n.id_caderno = c.id_caderno')
+      expect(query).not.toContain('WHERE c.id_usuario = $1')
+      expect(query).toContain('GROUP BY c.id_caderno ORDER BY c.id_caderno')
+      expect(params).toEqual([])
       expect(resultado).toEqual(cadernos)
     })
 

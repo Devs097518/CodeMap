@@ -30,7 +30,10 @@ describe('nota.service', () => {
 
       const resultado = await listarNotas(3)
 
-      expect(db.query).toHaveBeenCalledWith('SELECT * FROM nota WHERE id_caderno = $1', [3])
+      expect(db.query).toHaveBeenCalledWith(
+        'SELECT * FROM nota WHERE id_caderno = $1 ORDER BY id_nota',
+        [3]
+      )
       expect(resultado).toEqual([notas[0]])
     })
 
@@ -39,7 +42,7 @@ describe('nota.service', () => {
 
       const resultado = await listarNotas()
 
-      expect(db.query).toHaveBeenCalledWith('SELECT * FROM nota', [])
+      expect(db.query).toHaveBeenCalledWith('SELECT * FROM nota ORDER BY id_nota', [])
       expect(resultado).toEqual(notas)
     })
 
@@ -99,11 +102,11 @@ describe('nota.service', () => {
       const criada = { id_nota: 3, id_caderno: 3, titulo: 'Closures', conteudo: 'Escopo léxico' }
       db.query.mockResolvedValue({ rows: [criada] })
 
-      const resultado = await criarNota('Escopo léxico', 3, 'Closures')
+      const resultado = await criarNota('Escopo léxico', 3, 'Closures', [' JavaScript ', 'javascript'])
 
       expect(db.query).toHaveBeenCalledWith(
-        'INSERT INTO public.nota (conteudo, id_caderno, titulo) VALUES ($1, $2, $3) RETURNING *',
-        ['Escopo léxico', 3, 'Closures']
+        'INSERT INTO public.nota (conteudo, id_caderno, titulo, tags) VALUES ($1, $2, $3, $4) RETURNING *',
+        ['Escopo léxico', 3, 'Closures', ['javascript']]
       )
       expect(resultado).toEqual(criada)
     })
@@ -116,7 +119,7 @@ describe('nota.service', () => {
 
       const [sql, params] = db.query.mock.calls[0]
       expect(sql).not.toContain(malicioso)
-      expect(params).toEqual([malicioso, 3, malicioso])
+      expect(params).toEqual([malicioso, 3, malicioso, []])
     })
 
     it('propaga o erro quando o banco falha', async () => {
@@ -137,8 +140,8 @@ describe('nota.service', () => {
       const resultado = await editarNota(1, 'Novo texto', 'Closures II')
 
       expect(db.query).toHaveBeenCalledWith(
-        'UPDATE public.nota SET conteudo = $1, titulo = $2 WHERE id_nota = $3 RETURNING *',
-        ['Novo texto', 'Closures II', 1]
+        'UPDATE public.nota SET conteudo = $1, titulo = $2, tags = COALESCE($4::text[], tags) WHERE id_nota = $3 RETURNING *',
+        ['Novo texto', 'Closures II', 1, null]
       )
       expect(resultado).toEqual(atualizada)
     })

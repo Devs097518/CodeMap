@@ -95,19 +95,20 @@ describe('listagemAdmin', () => {
 
 describe('detalhe', () => {
   it('retorna o roadmap quando encontrado', async () => {
-    const req = { params: { id: '1' } }
+    const req = { params: { id: '1' }, user: { id: 7 } }
     const res = criarResMock()
     const roadmapFake = { id_roadmap: 1, titulo: 'X' }
     roadmapService.buscarRoadmapPublicoPorId.mockResolvedValue(roadmapFake)
 
     await detalhe(req, res)
 
+    expect(roadmapService.buscarRoadmapPublicoPorId).toHaveBeenCalledWith('1', 7)
     expect(res.json).toHaveBeenCalledWith(roadmapFake)
     expect(res.status).not.toHaveBeenCalled()
   })
 
   it('retorna 404 quando não encontrado', async () => {
-    const req = { params: { id: '999' } }
+    const req = { params: { id: '999' }, user: { id: 7 } }
     const res = criarResMock()
     roadmapService.buscarRoadmapPublicoPorId.mockResolvedValue(null)
 
@@ -143,14 +144,16 @@ describe('detalheAdmin', () => {
 
 describe('novo', () => {
   it('cria o roadmap quando categoria_id e titulo estão presentes', async () => {
-    const req = { body: { categoria_id: 1, titulo: 'Novo', descricao: 'desc', is_active: true } }
+    const req = {
+      body: { categoria_id: 1, titulo: 'Novo', descricao: 'desc', is_active: true, labels: ['JavaScript'] }
+    }
     const res = criarResMock()
     const roadmapCriado = { id_roadmap: 5, ...req.body }
     roadmapService.criarRoadmap.mockResolvedValue(roadmapCriado)
 
     await novo(req, res)
 
-    expect(roadmapService.criarRoadmap).toHaveBeenCalledWith(1, 'Novo', 'desc', true)
+    expect(roadmapService.criarRoadmap).toHaveBeenCalledWith(1, 'Novo', 'desc', true, ['JavaScript'])
     expect(res.status).toHaveBeenCalledWith(201)
     expect(res.json).toHaveBeenCalledWith(roadmapCriado)
   })
@@ -181,14 +184,17 @@ describe('novo', () => {
 
 describe('editar', () => {
   it('edita o roadmap quando categoria_id e titulo estão presentes', async () => {
-    const req = { params: { id: '1' }, body: { categoria_id: 2, titulo: 'Editado', descricao: 'd', is_active: true } }
+    const req = {
+      params: { id: '1' },
+      body: { categoria_id: 2, titulo: 'Editado', descricao: 'd', is_active: true, labels: ['JavaScript'] }
+    }
     const res = criarResMock()
     const roadmapEditado = { id_roadmap: 1, titulo: 'Editado' }
     roadmapService.editarRoadmap.mockResolvedValue(roadmapEditado)
 
     await editar(req, res)
 
-    expect(roadmapService.editarRoadmap).toHaveBeenCalledWith('1', 2, 'Editado', 'd', true)
+    expect(roadmapService.editarRoadmap).toHaveBeenCalledWith('1', 2, 'Editado', 'd', true, ['JavaScript'])
     expect(res.status).toHaveBeenCalledWith(200)
     expect(res.json).toHaveBeenCalledWith(roadmapEditado)
   })

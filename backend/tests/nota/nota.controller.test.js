@@ -112,7 +112,9 @@ describe('nota.controller', () => {
   })
 
   describe('novo', () => {
-    const req = { body: { conteudo: 'Escopo léxico', id_caderno: 3, titulo: 'Closures' } }
+    const req = {
+      body: { conteudo: 'Escopo léxico', id_caderno: 3, titulo: 'Closures', tags: ['JavaScript'] }
+    }
 
     it('cria a nota associada ao caderno pai, na ordem esperada pelo service, e responde 201', async () => {
       notaService.criarNota.mockResolvedValue(nota)
@@ -120,7 +122,7 @@ describe('nota.controller', () => {
 
       await novo(req, res)
 
-      expect(notaService.criarNota).toHaveBeenCalledWith('Escopo léxico', 3, 'Closures')
+      expect(notaService.criarNota).toHaveBeenCalledWith('Escopo léxico', 3, 'Closures', ['JavaScript'])
       expect(res.status).toHaveBeenCalledWith(201)
       expect(res.json).toHaveBeenCalledWith(nota)
     })
@@ -140,7 +142,10 @@ describe('nota.controller', () => {
   })
 
   describe('editar', () => {
-    const req = { params: { id: '1' }, body: { conteudo: 'Novo texto', titulo: 'Closures II' } }
+    const req = {
+      params: { id: '1' },
+      body: { conteudo: 'Novo texto', titulo: 'Closures II', tags: ['JavaScript'] }
+    }
 
     it('edita a nota pelo id da rota e responde 200 com o registro atualizado', async () => {
       const atualizada = { ...nota, conteudo: 'Novo texto', titulo: 'Closures II' }
@@ -149,7 +154,7 @@ describe('nota.controller', () => {
 
       await editar(req, res)
 
-      expect(notaService.editarNota).toHaveBeenCalledWith('1', 'Novo texto', 'Closures II')
+      expect(notaService.editarNota).toHaveBeenCalledWith('1', 'Novo texto', 'Closures II', ['JavaScript'])
       expect(res.status).toHaveBeenCalledWith(200)
       expect(res.json).toHaveBeenCalledWith(atualizada)
     })
