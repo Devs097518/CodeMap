@@ -1,5 +1,6 @@
 import dotenv from 'dotenv';
-dotenv.config({ path: '../.env' });
+import { fileURLToPath } from 'node:url';
+dotenv.config({ path: fileURLToPath(new URL('../.env', import.meta.url)) });
 
 import pkg from 'pg';
 const { Pool } = pkg;
@@ -15,6 +16,7 @@ const pool = new Pool({
 const db = {
   query: (text, params) => pool.query(text, params),
   connect: () => pool.connect(),
+  end: () => pool.end(),
 };
 
 export default db;
