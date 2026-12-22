@@ -121,6 +121,12 @@ CREATE DATABASE codemap;
 
 Cole o conteúdo do arquivo backend/db/db.sql e crie o banco
 
+Popule o banco com os seguintes comandos:
+
+```bash
+node db/seeders/run.js              # roda todas as categorias, em ordem
+```
+
 ### 5. Rode o projeto
 
 ```bash
