@@ -22,7 +22,7 @@ function StaffLayoutContent({ children }: { children: ReactNode }) {
   return (
     <div className="flex h-screen bg-gray-100 overflow-hidden">
       <div className="flex-1 flex flex-col overflow-hidden">
-        <header className="bg-[#0C0F4F] text-white shadow-lg p-4 flex items-center justify-between shrink-0">
+        <header data-roadmap-navbar className="bg-[#0C0F4F] text-white shadow-lg p-4 flex items-center justify-between shrink-0">
           <Link href="/" className="flex items-center gap-3 font-bold text-3xl">
             <img
               src="/imagens/CodeMap_Icone.png"

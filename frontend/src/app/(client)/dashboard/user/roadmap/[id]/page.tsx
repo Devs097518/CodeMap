@@ -33,7 +33,7 @@ const COR_LAVANDA_BORDA = "#cfc9f7";
 const COR_SELECAO = "#8f89e0";
 const COR_CONCLUIDO = "#10b981";
 
-// Altura da Navbar (h-16 = 4rem = 64px): o banner e o painel grudam logo abaixo dela
+// Altura aproximada da navegação global, usada como fallback antes da medição.
 const ALTURA_NAVBAR = 64;
 
 // ATENÇÃO: ajuste para a rota real da página de cadernos do seu projeto.
@@ -74,7 +74,6 @@ type ElementosFixos = {
   topoNavbar: number;
   alturaBanner: number;
   areaRolagem: PosicaoViewport;
-  banner: PosicaoViewport;
   painel: PosicaoViewport | null;
 };
 type Lado = "esq" | "dir";
@@ -166,31 +165,6 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
     largura,
     altura: alturaMax + PAD,
   };
-}
-
-// ---------------------------------------------------------------------------
-// Navbar
-// ---------------------------------------------------------------------------
-
-function Navbar() {
-  return (
-    <header
-      data-roadmap-navbar
-      className="sticky top-0 z-20 border-b"
-      style={{ backgroundColor: COR_BG_HEADER, borderColor: COR_BORDA }}
-    >
-      <div className="max-w-7xl 2xl:max-w-[90rem] mx-auto flex h-16 items-center px-4 sm:px-6 lg:px-8">
-        <Link
-          href="/dashboard/user/inicio"
-          className="flex items-center gap-2 text-lg hover:gap-3 transition-all"
-          style={{ color: COR_ACCENT }}
-        >
-          <ArrowLeft size={18} />
-          voltar ao início
-        </Link>
-      </div>
-    </header>
-  );
 }
 
 // ---------------------------------------------------------------------------
@@ -810,7 +784,6 @@ export default function RoadmapDetalheClientPage() {
       const areaRolagem = document.querySelector<HTMLElement>("[data-roadmap-scroll-container]");
       if (!bannerSlot || !bannerElement || !navbar || !areaRolagem) return;
 
-      const banner = bannerSlot.getBoundingClientRect();
       const areaRolagemRect = areaRolagem.getBoundingClientRect();
       const alturaBannerFixa = bannerElement.getBoundingClientRect().height;
       const painel = painelSlotRef.current?.getBoundingClientRect();
@@ -818,7 +791,6 @@ export default function RoadmapDetalheClientPage() {
         topoNavbar: navbar.getBoundingClientRect().bottom,
         alturaBanner: alturaBannerFixa,
         areaRolagem: { left: areaRolagemRect.left, width: areaRolagem.clientWidth },
-        banner: { left: banner.left, width: banner.width },
         painel: painel ? { left: painel.left, width: painel.width } : null,
       };
 
@@ -837,7 +809,9 @@ export default function RoadmapDetalheClientPage() {
     const verificar = () => {
       const el = mapaRef.current;
       if (!el) return;
-      setRolou(el.getBoundingClientRect().top < ALTURA_NAVBAR + alturaBanner - 8);
+      const navbar = document.querySelector<HTMLElement>("[data-roadmap-navbar]");
+      const topoNavbar = navbar?.getBoundingClientRect().bottom ?? ALTURA_NAVBAR;
+      setRolou(el.getBoundingClientRect().top < topoNavbar + alturaBanner - 8);
     };
     verificar();
     window.addEventListener("scroll", verificar, { passive: true });
@@ -939,7 +913,6 @@ export default function RoadmapDetalheClientPage() {
   if (loading) {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
-        <Navbar />
         <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-gray-400 text-xl">
           Carregando...
         </main>
@@ -950,7 +923,6 @@ export default function RoadmapDetalheClientPage() {
   if (erro && !roadmap) {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
-        <Navbar />
         <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
           {erro}
         </main>
@@ -961,7 +933,6 @@ export default function RoadmapDetalheClientPage() {
   if (!roadmap) {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
-        <Navbar />
         <main className="max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-10 text-red-500">
           Roadmap não encontrado.
         </main>
@@ -1013,166 +984,152 @@ export default function RoadmapDetalheClientPage() {
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: COR_BG_PAGINA, overflowX: "clip" }}>
-      <Navbar />
+      <div
+        ref={bannerSlotRef}
+        className="relative z-10"
+        style={{ height: elementosFixos ? elementosFixos.alturaBanner : undefined }}
+      >
+        <section
+          ref={bannerRef}
+          className="relative border-b px-4 py-4 sm:px-6 lg:px-8"
+          style={{
+            backgroundColor: COR_BG_HEADER,
+            borderColor: COR_BORDA,
+            ...(elementosFixos
+              ? {
+                  position: "fixed" as const,
+                  top: elementosFixos.topoNavbar,
+                  left: elementosFixos.areaRolagem.left,
+                  width: elementosFixos.areaRolagem.width,
+                  zIndex: 10,
+                }
+              : {}),
+          }}
+        >
+          <div className="mx-auto max-w-7xl 2xl:max-w-[90rem]">
+            <div className="grid grid-cols-1 items-center gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-[minmax(18rem,1.4fr)_minmax(12rem,0.9fr)_minmax(16rem,1.2fr)_minmax(17rem,1.2fr)]">
+              {/* Voltar e identificação da trilha */}
+              <div className="flex min-w-0 items-center gap-3">
+                <Link
+                  href="/dashboard/user/inicio"
+                  aria-label="Voltar aos roadmaps"
+                  title="Voltar aos roadmaps"
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/70"
+                  style={{ color: COR_ACCENT, backgroundColor: "#fff3c4" }}
+                >
+                  <ArrowLeft size={21} />
+                </Link>
+                <span
+                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
+                  style={{ backgroundColor: COR_ACCENT }}
+                >
+                  <IconeDaTrilha texto={textoIcone} tamanho={24} />
+                </span>
+
+                <div className="min-w-0 flex-1">
+                  <h1
+                    title={roadmap.titulo}
+                    className="break-words text-xl font-bold leading-tight text-gray-900"
+                    style={{
+                      display: "-webkit-box",
+                      WebkitLineClamp: 2,
+                      WebkitBoxOrient: "vertical",
+                      overflow: "hidden",
+                    }}
+                  >
+                    {roadmap.titulo}
+                  </h1>
+                  <button
+                    type="button"
+                    aria-pressed={Boolean(roadmap.meta)}
+                    disabled={metaAtualizando}
+                    onClick={handleAlternarMeta}
+                    className={`mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-medium text-gray-600 transition-colors disabled:cursor-wait disabled:opacity-60 ${
+                      roadmap.meta
+                        ? "border-[#d8c98f] bg-white/80 hover:bg-white"
+                        : "border-dashed border-[#d8c98f] bg-white/50 hover:bg-white"
+                    }`}
+                  >
+                    {roadmap.meta ? <Check size={14} className="shrink-0" /> : <Plus size={14} className="shrink-0" />}
+                    <span className="truncate">
+                      {metaAtualizando
+                        ? "Salvando..."
+                        : roadmap.meta
+                          ? "Remover das metas"
+                          : "Adicionar às metas"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Progresso */}
+              {totalItens > 0 ? (
+                <div className="min-w-0">
+                  <div className="mb-1 flex items-center justify-between text-xs text-gray-500">
+                    <span>Progresso</span>
+                    <span className="font-semibold" style={{ color: COR_ACCENT }}>
+                      {percentual}%
+                    </span>
+                  </div>
+                  <div
+                    role="progressbar"
+                    aria-label="Progresso da trilha"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={percentual}
+                    className="h-6 overflow-hidden rounded-full"
+                    style={{ backgroundColor: COR_BORDA }}
+                  >
+                    <div
+                      className="h-full rounded-full transition-all duration-500"
+                      style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <div aria-hidden="true" />
+              )}
+
+              {/* Legenda */}
+              <ul
+                className="flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border bg-white/70 px-3 py-2 text-xs text-gray-600"
+                style={{ borderColor: COR_BORDA }}
+              >
+                <li className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: COR_CONCLUIDO }} />
+                  Concluída
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: COR_SELECAO }} />
+                  Em andamento
+                </li>
+                <li className="flex items-center gap-1.5">
+                  <span className="h-2.5 w-2.5 rounded-full border-2" style={{ borderColor: "#b8bcdc" }} />
+                  Disponível
+                </li>
+              </ul>
+
+              {/* Continuar */}
+              {etapaAtualId !== null ? (
+                <button
+                  type="button"
+                  onClick={continuarDeOndeParou}
+                  className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-md transition motion-safe:hover:-translate-y-0.5 hover:shadow-lg"
+                  style={{ backgroundColor: COR_ACCENT }}
+                >
+                  <Rocket size={15} />
+                  Continuar de onde parou
+                </button>
+              ) : (
+                <div aria-hidden="true" />
+              )}
+            </div>
+          </div>
+        </section>
+      </div>
 
       <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-8">
         {erro && <p className="mb-4 text-center text-sm text-red-500">{erro}</p>}
-
-        {/* Topo: trilha, progresso, legenda e atalho, em um cartão macio */}
-        {elementosFixos && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none fixed z-[9]"
-            style={{
-              top: elementosFixos.topoNavbar - 1,
-              height: 18,
-              left: elementosFixos.areaRolagem.left,
-              width: elementosFixos.areaRolagem.width,
-              backgroundColor: COR_BG_PAGINA,
-            }}
-          />
-        )}
-        <div
-          ref={bannerSlotRef}
-          className="mb-6"
-          style={{ height: elementosFixos ? elementosFixos.alturaBanner : undefined }}
-        >
-          <section
-            ref={bannerRef}
-            className="relative overflow-hidden rounded-3xl border bg-white px-5 py-5 shadow-sm sm:px-7"
-            style={{
-              borderColor: COR_BORDA,
-              ...(elementosFixos
-                ? {
-                    position: "fixed" as const,
-                    top: elementosFixos.topoNavbar + 16,
-                    left: elementosFixos.banner.left,
-                    width: elementosFixos.banner.width,
-                    zIndex: 10,
-                  }
-                : {}),
-            }}
-          >
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -left-10 -top-12 h-40 w-40 rounded-full bg-amber-200/40 blur-2xl"
-          />
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-14 right-24 h-40 w-40 rounded-full bg-indigo-200/40 blur-2xl"
-          />
-
-          {/* 4 elementos de mesma largura, sempre na mesma linha (1 coluna no celular, 2x2 em telas médias) */}
-          <div className="relative grid grid-cols-1 items-center gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-4">
-            {/* 1) Trilha */}
-            <div className="flex min-w-0 items-center gap-3">
-              <span
-                className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
-                style={{ backgroundColor: COR_ACCENT }}
-              >
-                <IconeDaTrilha texto={textoIcone} tamanho={26} />
-              </span>
-
-              <div className="min-w-0 flex-1">
-                <h1
-                  title={roadmap.titulo}
-                  className="break-words text-xl font-bold leading-tight text-gray-900"
-                  style={{
-                    display: "-webkit-box",
-                    WebkitLineClamp: 3,
-                    WebkitBoxOrient: "vertical",
-                    overflow: "hidden",
-                  }}
-                >
-                  {roadmap.titulo}
-                </h1>
-                <button
-                  type="button"
-                  aria-pressed={Boolean(roadmap.meta)}
-                  disabled={metaAtualizando}
-                  onClick={handleAlternarMeta}
-                  className={`mt-1.5 inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium text-gray-600 transition-colors disabled:cursor-wait disabled:opacity-60 ${
-                    roadmap.meta
-                      ? "border-[#d8c98f] bg-white/80 hover:bg-white"
-                      : "border-dashed border-[#d8c98f] bg-white/50 hover:bg-white"
-                  }`}
-                >
-                  {roadmap.meta ? <Check size={14} className="shrink-0" /> : <Plus size={14} className="shrink-0" />}
-                  <span className="truncate">
-                    {metaAtualizando
-                      ? "Salvando..."
-                      : roadmap.meta
-                        ? "Remover das metas"
-                        : "Adicionar às metas"}
-                  </span>
-                </button>
-              </div>
-            </div>
-
-            {/* 2) Progresso */}
-            {totalItens > 0 ? (
-              <div className="relative mx-auto mt-6 w-3/4 xl:mt-0">
-                <div className="absolute inset-x-0 bottom-full mb-1 flex items-center justify-between text-xs text-gray-500">
-                  <span>Progresso</span>
-                  <span className="font-semibold" style={{ color: COR_ACCENT }}>
-                    {percentual}%
-                  </span>
-                </div>
-                <div
-                  role="progressbar"
-                  aria-label="Progresso da trilha"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={percentual}
-                  className="h-6 overflow-hidden rounded-full"
-                  style={{ backgroundColor: COR_BORDA }}
-                >
-                  <div
-                    className="h-full rounded-full transition-all duration-500"
-                    style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
-                  />
-                </div>
-              </div>
-            ) : (
-              <div aria-hidden="true" />
-            )}
-
-            {/* 3) Legenda */}
-            <ul
-              className="flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-2xl border bg-white/70 px-3 py-2 text-[9px] text-gray-600"
-              style={{ borderColor: COR_BORDA }}
-            >
-              <li className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: COR_CONCLUIDO }} />
-                Concluída
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: COR_SELECAO }} />
-                Em andamento
-              </li>
-              <li className="flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full border-2" style={{ borderColor: "#b8bcdc" }} />
-                Disponível
-              </li>
-            </ul>
-
-            {/* 4) Atalho */}
-            {etapaAtualId !== null ? (
-              <button
-                type="button"
-                onClick={continuarDeOndeParou}
-                className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-md transition motion-safe:hover:-translate-y-0.5 hover:shadow-lg"
-                style={{ backgroundColor: COR_ACCENT }}
-              >
-                <Rocket size={15} />
-                Continuar de onde parou
-              </button>
-            ) : (
-              <div aria-hidden="true" />
-            )}
-          </div>
-          </section>
-        </div>
 
         {/* Painel de detalhes à esquerda (largo) e a árvore à direita */}
         <div
@@ -1204,7 +1161,7 @@ export default function RoadmapDetalheClientPage() {
                   aria-hidden="true"
                   className="pointer-events-none sticky z-[5] -mb-14 hidden h-14 transition-opacity duration-300 xl:block"
                   style={{
-                    top: ALTURA_NAVBAR + alturaBanner,
+                    top: alturaBanner,
                     opacity: rolou ? 1 : 0,
                     background: `linear-gradient(to bottom, ${COR_BG_PAGINA} 0%, ${COR_BG_PAGINA}cc 40%, ${COR_BG_PAGINA}00 100%)`,
                   }}
