@@ -25,7 +25,7 @@ import RecursosBadge from "@/components/RecursoModal";
 const COR_BG_PAGINA = "#fdf6e2";
 const COR_BG_HEADER = "#fbf1ce";
 const COR_BORDA = "#ecdfad";
-const COR_LINHA = "#d8c98f";
+const COR_LINHA = "#a08f5c"; // "madeira": troncos e galhos que ainda não foram percorridos
 const COR_ACCENT = "#0C0F4F";
 
 const COR_LAVANDA_BG = "#f4f2ff";
@@ -33,8 +33,8 @@ const COR_LAVANDA_BORDA = "#cfc9f7";
 const COR_SELECAO = "#8f89e0";
 const COR_CONCLUIDO = "#10b981";
 
-// Altura aproximada da navegação global, usada como fallback antes da medição.
-const ALTURA_NAVBAR = 64;
+// Anel de seleção em azul-marinho: não se confunde com o lavanda de "em andamento"
+const ANEL_SELECAO = `0 0 0 2px ${COR_BG_PAGINA}, 0 0 0 4px ${COR_ACCENT}`;
 
 // ATENÇÃO: ajuste para a rota real da página de cadernos do seu projeto.
 // O título do nó é enviado em ?assunto= para você pré-preencher a nota, se quiser.
@@ -45,18 +45,23 @@ const ROTA_CADERNOS = "/dashboard/user/cadernos";
 // ---------------------------------------------------------------------------
 
 const PAD = 16;
-const ROOT_W = 280;
-const ROOT_H = 72; // altura mínima da raiz (cresce conforme o texto)
+const ROOT_W = 300;
+const ROOT_H = 60; // altura mínima da raiz (cresce conforme o texto)
 const ROW_GAP = 28; // espaço entre a raiz e o primeiro tópico
-const NODE_W = 150;
+const NODE_W_MIN = 150; // largura dos cards de tópico: cresce com a tela
+const NODE_W_MAX = 260;
+const SUB_W_MIN = 150; // largura dos cards de subtópico: cresce com a tela
+const SUB_W_MAX = 260;
 const NODE_H = 84; // altura mínima do tópico (cresce conforme o texto)
-const SUB_W = 150;
-const SUB_H = 44; // altura mínima do subtópico (cresce conforme o texto)
 const SUB_GAP = 10;
-const GAP_TRONCO = 22; // tronco -> tópico
-const GAP_SUB = 32; // tópico -> subtópicos
-const GAP_Y = 20; // espaço vertical entre blocos do mesmo lado
-const PASSO_MIN = 76; // distância mínima entre tópicos consecutivos (zigue-zague)
+const GAP_TRONCO = 30; // tronco -> tópico (mínimo; a sobra de largura aumenta um pouco)
+const GAP_SUB = 34; // tópico -> subtópicos (mínimo; a sobra de largura aumenta um pouco)
+const GAP_Y = 28; // espaço vertical entre blocos do mesmo lado
+const PASSO_MIN = 84; // distância mínima entre tópicos consecutivos (zigue-zague)
+const LARGURA_MAX_ARVORE = 1600; // em telas muito largas a árvore para de crescer e fica centralizada
+const LARGURA_PAINEL = 416; // painel de detalhes (26rem)
+const ESPESSURA_GALHO = 3;
+const TRECHO_HORIZONTAL_MINIMO = 8;
 
 // ---------------------------------------------------------------------------
 // Tipos e helpers
@@ -74,14 +79,11 @@ type ElementosFixos = {
   topoNavbar: number;
   alturaBanner: number;
   areaRolagem: PosicaoViewport;
-  painel: PosicaoViewport | null;
 };
 type Lado = "esq" | "dir";
 
 const semAcento = (s: string) =>
   s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
-
-const doisDigitos = (n: number) => String(n).padStart(2, "0");
 
 function IconeDaTrilha({ texto, tamanho = 30 }: { texto: string; tamanho?: number }) {
   const t = semAcento(texto);
@@ -103,16 +105,76 @@ function estadoDoTopico(t: TopicoComProgresso, etapaAtualId: number | null): Est
 const ESTILO_ESTADO: Record<Estado, { borda: string; fundo: string }> = {
   concluido: { borda: COR_CONCLUIDO, fundo: "#ecfdf5" },
   atual: { borda: COR_SELECAO, fundo: COR_LAVANDA_BG },
-  disponivel: { borda: "#b8bcdc", fundo: "#ffffff" },
+  disponivel: { borda: "#cbbd88", fundo: "#fffdf6" },
 };
+
+const limitar = (valor: number, min: number, max: number) => Math.min(max, Math.max(min, valor));
+
+// Número "aleatório" estável (0 a 1) a partir de um id: dá variação natural
+// aos galhos sem que o desenho mude a cada renderização.
+function pseudo(n: number, sal = 1) {
+  const x = Math.sin(n * 12.9898 + sal * 78.233) * 43758.5453;
+  return x - Math.floor(x);
+}
+
+// Ajusta cada subtópico ao título, respeitando a largura disponível.
+function descreverSub(titulo: string, larguraMax: number) {
+  const palavras = titulo.trim().split(/\s+/).filter(Boolean);
+  const maiorPalavra = palavras.reduce((maior, palavra) => Math.max(maior, palavra.length), 0);
+  const larguraNatural = limitar(46 + titulo.trim().length * 6.2, 54, larguraMax);
+  const larguraPalavra = 46 + maiorPalavra * 7.5;
+  const largura = Math.round(Math.max(larguraNatural, larguraPalavra));
+  const caracteresPorLinha = Math.max(1, Math.floor((largura - 46) / 6.2));
+  let linhas = 0;
+  let caracteresNaLinha = 0;
+  palavras.forEach((palavra) => {
+    if (caracteresNaLinha === 0) {
+      linhas++;
+      caracteresNaLinha = palavra.length;
+    } else if (caracteresNaLinha + 1 + palavra.length <= caracteresPorLinha) {
+      caracteresNaLinha += palavra.length + 1;
+    } else {
+      linhas++;
+      caracteresNaLinha = palavra.length;
+    }
+  });
+  const altura = Math.max(30, linhas * 15 + 14);
+  return { w: largura, h: altura };
+}
+
+// Desenha o tronco como uma linha reta, com a mesma espessura dos galhos.
+function caminhoTronco(troncoX: number, yIni: number, yFim: number) {
+  return `M ${troncoX} ${yIni} V ${yFim}`;
+}
+
+// Lado em que o painel abre: sempre o oposto ao do nó selecionado.
+// A raiz fica no centro, então o painel dela abre à direita.
+function ladoDoNo(sel: Selecao, lados: Record<number, Lado>): Lado {
+  if (sel.tipo === "raiz") return "esq";
+  return lados[sel.tipo === "topico" ? sel.id : sel.idTopico] ?? "dir";
+}
 
 // Árvore com tronco central: a raiz fica no topo, o tronco desce pelo meio e os
 // tópicos saem alternadamente para a direita e para a esquerda. Os subtópicos de
-// cada tópico se abrem para fora, centralizados na altura do tópico.
-// `alturas` traz a altura real de cada card (medida no navegador), para que
-// nenhum texto fique cortado.
-function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, number>) {
-  const larguraLado = SUB_W + GAP_SUB + NODE_W + GAP_TRONCO;
+// cada tópico se abrem para fora, até perto das bordas da tela.
+// `larguraArea` é a largura disponível: os cards e os espaços crescem para
+// aproveitá-la. `alturas` traz a altura real de cada card (medida no navegador),
+// para que nenhum texto fique cortado.
+function calcularLayout(
+  topicos: TopicoComProgresso[],
+  alturas: Record<string, number>,
+  larguraArea: number
+) {
+  const larguraAlvo = limitar(larguraArea, 0, LARGURA_MAX_ARVORE);
+  const util = Math.max(0, (larguraAlvo - PAD * 2) / 2 - GAP_TRONCO - GAP_SUB); // espaço de um lado para os dois cards
+
+  const nodeW = limitar(util * 0.5, NODE_W_MIN, NODE_W_MAX);
+  const subW = limitar(util - nodeW, SUB_W_MIN, SUB_W_MAX);
+  const sobra = Math.max(0, util - nodeW - subW);
+  const gapSub = GAP_SUB + Math.min(sobra * 0.25, 20);
+  const gapTronco = GAP_TRONCO + Math.min(sobra * 0.4, 24);
+
+  const larguraLado = subW + gapSub + nodeW + gapTronco;
   const largura = larguraLado * 2 + PAD * 2;
   const troncoX = largura / 2;
 
@@ -122,21 +184,30 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
   const lados: Record<number, Lado> = {};
   const centros: Record<number, number> = {};
 
+  // Os tópicos precisam ficar abaixo da raiz...
   const inicio = PAD + alturaRaiz + ROW_GAP;
-  const cursor: Record<Lado, number> = { esq: inicio, dir: inicio };
+  // ...mas os subtópicos ficam nas laterais, fora da largura da raiz, e podem subir ao lado dela
+  const cursor: Record<Lado, number> = { esq: PAD, dir: PAD };
   let cyAnterior = inicio + NODE_H / 2 - PASSO_MIN;
   let alturaMax = inicio + NODE_H;
 
   topicos.forEach((t, i) => {
     const lado: Lado = i % 2 === 0 ? "dir" : "esq";
     const alturaTopico = alturas[`t-${t.id_topico}`] ?? NODE_H;
-    const alturasSubs = t.subitens.map((s) => alturas[`s-${s.id_subitem}`] ?? SUB_H);
+    const dimensoesSubs = t.subitens.map((s) => descreverSub(s.titulo, subW));
+    const alturasSubs = t.subitens.map((s, j) => alturas[`s-${s.id_subitem}`] ?? dimensoesSubs[j].h);
+    // espaço antes de cada item: varia, então os subtópicos não ficam em intervalos iguais
+    const espacos = t.subitens.map((s) => SUB_GAP + Math.round(pseudo(s.id_subitem, 13) * 16));
     const alturaSubs =
-      alturasSubs.reduce((acc, h) => acc + h, 0) + Math.max(0, alturasSubs.length - 1) * SUB_GAP;
+      alturasSubs.reduce((acc, h) => acc + h, 0) + espacos.slice(1).reduce((acc, e) => acc + e, 0);
     const alturaBloco = Math.max(alturaTopico, alturaSubs);
 
     // Cada lado tem sua própria fila, mas a ordem de cima para baixo é mantida
-    const cy = Math.max(cursor[lado] + alturaBloco / 2, cyAnterior + PASSO_MIN);
+    const cy = Math.max(
+      cursor[lado] + alturaBloco / 2,
+      cyAnterior + PASSO_MIN,
+      inicio + alturaTopico / 2
+    );
     cyAnterior = cy;
     cursor[lado] = cy + alturaBloco / 2 + GAP_Y;
     alturaMax = Math.max(alturaMax, cy + alturaBloco / 2);
@@ -144,16 +215,28 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
     lados[t.id_topico] = lado;
     centros[t.id_topico] = cy;
 
-    const x = lado === "dir" ? troncoX + GAP_TRONCO : troncoX - GAP_TRONCO - NODE_W;
-    posicoes[`t-${t.id_topico}`] = { x, y: cy - alturaTopico / 2, w: NODE_W, h: alturaTopico };
+    const x = lado === "dir" ? troncoX + gapTronco : troncoX - gapTronco - nodeW;
+    posicoes[`t-${t.id_topico}`] = { x, y: cy - alturaTopico / 2, w: nodeW, h: alturaTopico };
 
-    const subX = lado === "dir" ? x + NODE_W + GAP_SUB : x - GAP_SUB - SUB_W;
+    const subX = lado === "dir" ? x + nodeW + gapSub : x - gapSub - subW;
     let yAtual = cy - alturaSubs / 2;
     t.subitens.forEach((s, j) => {
-      posicoes[`s-${s.id_subitem}`] = { x: subX, y: yAtual, w: SUB_W, h: alturasSubs[j] };
-      yAtual += alturasSubs[j] + SUB_GAP;
+      const { w } = dimensoesSubs[j];
+      // distância do tópico: cada item se afasta um pouco diferente, até o limite da coluna
+      const folga = Math.max(0, subW - w);
+      const afastamento = Math.min(28, Math.round(folga * (0.1 + 0.9 * pseudo(s.id_subitem, 12))));
+      posicoes[`s-${s.id_subitem}`] = {
+        x: lado === "dir" ? subX + afastamento : subX + folga - afastamento,
+        y: yAtual,
+        w,
+        h: alturasSubs[j],
+      };
+      yAtual += alturasSubs[j] + (j + 1 < espacos.length ? espacos[j + 1] : 0);
     });
   });
+
+  // espaço para a ponta (broto) do tronco depois da última etapa
+  alturaMax = Math.max(alturaMax, (topicos.length > 0 ? cyAnterior : inicio) + 72);
 
   return {
     raiz,
@@ -161,6 +244,8 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
     lados,
     centros,
     troncoX,
+    gapSub,
+    gapTronco,
     fimTronco: topicos.length > 0 ? cyAnterior : raiz.y + raiz.h,
     largura,
     altura: alturaMax + PAD,
@@ -172,8 +257,11 @@ function calcularLayout(topicos: TopicoComProgresso[], alturas: Record<string, n
 // ---------------------------------------------------------------------------
 
 // Mede a altura real do card e avisa a página, que recalcula o layout
-function useMedirAltura(chave: string, aoMedir: (chave: string, altura: number) => void) {
-  const ref = useRef<HTMLButtonElement>(null);
+function useMedirAltura<T extends HTMLElement>(
+  chave: string,
+  aoMedir: (chave: string, altura: number) => void
+) {
+  const ref = useRef<T>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
@@ -188,11 +276,11 @@ function useMedirAltura(chave: string, aoMedir: (chave: string, altura: number) 
   return ref;
 }
 
+// A raiz é só um ponto de partida: o progresso já aparece no banner
 function NoRaiz({
   pos,
   titulo,
   texto,
-  percentual,
   selecionado,
   onClick,
   aoMedir,
@@ -200,44 +288,40 @@ function NoRaiz({
   pos: Pos;
   titulo: string;
   texto: string;
-  percentual: number;
   selecionado: boolean;
   onClick: () => void;
   aoMedir: (chave: string, altura: number) => void;
 }) {
-  const ref = useMedirAltura("raiz", aoMedir);
+  const ref = useMedirAltura<HTMLButtonElement>("raiz", aoMedir);
   return (
     <button
       ref={ref}
       id="no-raiz"
+      data-no=""
       type="button"
       onClick={onClick}
       aria-pressed={selecionado}
       title={titulo}
-      className="absolute flex items-center gap-3 rounded-2xl px-4 py-3 text-left text-white shadow-md transition-shadow hover:shadow-lg"
+      className="absolute flex items-center gap-3 rounded-2xl px-3 py-2.5 text-left text-white shadow-md transition-shadow hover:shadow-lg"
       style={{
         left: pos.x,
         top: pos.y,
         width: pos.w,
         minHeight: ROOT_H,
         backgroundColor: COR_ACCENT,
-        boxShadow: selecionado ? `0 0 0 4px ${COR_LAVANDA_BORDA}` : undefined,
+        boxShadow: selecionado ? ANEL_SELECAO : undefined,
       }}
     >
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/10">
-        <IconeDaTrilha texto={texto} tamanho={22} />
+      <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/10">
+        <IconeDaTrilha texto={texto} tamanho={20} />
       </span>
-      <span className="min-w-0">
-        <span className="block break-words text-sm font-bold leading-snug">{titulo}</span>
-        <span className="mt-0.5 block text-[11px] text-white/70">{percentual}% concluído</span>
-      </span>
+      <span className="min-w-0 break-words text-sm font-bold leading-snug">{titulo}</span>
     </button>
   );
 }
 
 function NoTopico({
   pos,
-  indice,
   topico,
   estado,
   selecionado,
@@ -245,7 +329,6 @@ function NoTopico({
   aoMedir,
 }: {
   pos: Pos;
-  indice: number;
   topico: TopicoComProgresso;
   estado: Estado;
   selecionado: boolean;
@@ -253,7 +336,7 @@ function NoTopico({
   aoMedir: (chave: string, altura: number) => void;
 }) {
   const chave = `t-${topico.id_topico}`;
-  const ref = useMedirAltura(chave, aoMedir);
+  const ref = useMedirAltura<HTMLButtonElement>(chave, aoMedir);
   const estilo = ESTILO_ESTADO[estado];
   const total = topico.subitens.length;
   const feitos = topico.subitens.filter((s) => s.estudado).length;
@@ -262,11 +345,12 @@ function NoTopico({
     <button
       ref={ref}
       id={`no-${chave}`}
+      data-no=""
       type="button"
       onClick={onClick}
       aria-pressed={selecionado}
       title={topico.titulo}
-      className="absolute flex flex-col justify-between gap-1.5 rounded-xl border-2 p-3 text-left shadow-sm transition-shadow hover:shadow-md"
+      className="absolute flex flex-col justify-center gap-1.5 rounded-xl border-2 px-4 py-3 text-left shadow-sm transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
@@ -274,7 +358,7 @@ function NoTopico({
         minHeight: NODE_H,
         borderColor: estilo.borda,
         backgroundColor: estilo.fundo,
-        boxShadow: selecionado ? `0 0 0 4px ${COR_LAVANDA_BORDA}` : undefined,
+        boxShadow: selecionado ? ANEL_SELECAO : undefined,
       }}
     >
       {estado === "atual" && (
@@ -283,83 +367,100 @@ function NoTopico({
           style={{ backgroundColor: COR_SELECAO }}
         >
           <MapPin size={10} />
-          Você está aqui
+          Você parou aqui
         </span>
       )}
-
-      <span className="flex items-center justify-between">
-        <span className="text-[11px] font-semibold uppercase tracking-wide" style={{ color: COR_ACCENT }}>
-          Etapa {indice + 1}
-        </span>
-        {estado === "concluido" && (
-          <span
-            className="flex h-5 w-5 items-center justify-center rounded-full text-white"
-            style={{ backgroundColor: COR_CONCLUIDO }}
-          >
-            <Check size={12} />
-          </span>
-        )}
-      </span>
 
       <span className="break-words text-sm font-semibold leading-snug text-gray-900">
         {topico.titulo}
       </span>
 
-      <span className="text-[11px] text-gray-600">
-        {total > 0 ? `${feitos}/${total} subtópicos` : "Sem subtópicos"}
-      </span>
+      {total > 0 ? (
+        <span className="flex items-center gap-2">
+          <span className="h-1.5 flex-1 overflow-hidden rounded-full bg-black/10">
+            <span
+              className="block h-full rounded-full transition-all duration-500"
+              style={{
+                width: `${(feitos / total) * 100}%`,
+                backgroundColor: feitos === total ? COR_CONCLUIDO : COR_ACCENT,
+              }}
+            />
+          </span>
+          <span className="text-xs font-medium tabular-nums text-gray-700">
+            {feitos}/{total}
+            <span className="sr-only"> subtópicos concluídos</span>
+          </span>
+        </span>
+      ) : (
+        <span className="text-xs text-gray-700">Sem subtópicos</span>
+      )}
     </button>
   );
 }
 
+// O subtópico é um círculo; o selo marca conclusão e o restante seleciona o nó.
 function NoSubtopico({
   pos,
   sub,
   selecionado,
   onClick,
+  onToggle,
   aoMedir,
 }: {
   pos: Pos;
   sub: Subitem;
   selecionado: boolean;
   onClick: () => void;
+  onToggle: () => void;
   aoMedir: (chave: string, altura: number) => void;
 }) {
   const chave = `s-${sub.id_subitem}`;
-  const ref = useMedirAltura(chave, aoMedir);
+  const ref = useMedirAltura<HTMLDivElement>(chave, aoMedir);
+  const rotuloToggle = sub.estudado
+    ? `Desmarcar "${sub.titulo}" como concluído`
+    : `Marcar "${sub.titulo}" como concluído`;
+  const tituloToggle = sub.estudado ? "Desmarcar como concluído" : "Marcar como concluído";
 
   return (
-    <button
+    <div
       ref={ref}
       id={`no-${chave}`}
-      type="button"
-      onClick={onClick}
-      aria-pressed={selecionado}
-      title={sub.titulo}
-      className="absolute flex items-center gap-1.5 rounded-lg border px-2 py-2 text-left transition-shadow hover:shadow-md"
+      data-no=""
+      className="absolute flex items-center gap-0.5 rounded-xl border px-2 transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
         width: pos.w,
-        minHeight: SUB_H,
-        borderColor: sub.estudado ? COR_CONCLUIDO : "#d5d8ec",
-        backgroundColor: sub.estudado ? "#ecfdf5" : "#ffffff",
-        boxShadow: selecionado ? `0 0 0 3px ${COR_LAVANDA_BORDA}` : undefined,
+        minHeight: pos.h,
+        borderColor: sub.estudado ? COR_CONCLUIDO : "#d9cfa5",
+        backgroundColor: sub.estudado ? "#ecfdf5" : "#fffdf6",
+        boxShadow: selecionado ? ANEL_SELECAO : undefined,
       }}
     >
-      <span
-        className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2"
+      <button
+        type="button"
+        onClick={onToggle}
+        aria-pressed={sub.estudado}
+        aria-label={rotuloToggle}
+        title={tituloToggle}
+        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-2 transition-colors"
         style={{
-          borderColor: sub.estudado ? COR_CONCLUIDO : "#9ca3af",
+          borderColor: sub.estudado ? COR_CONCLUIDO : "#6b7280",
           backgroundColor: sub.estudado ? COR_CONCLUIDO : "#ffffff",
         }}
       >
-        {sub.estudado && <Check size={10} className="text-white" />}
-      </span>
-      <span className="min-w-0 break-words text-xs font-medium leading-snug text-gray-900">
+        {sub.estudado && <Check size={8} className="text-white" />}
+      </button>
+      <button
+        type="button"
+        onClick={onClick}
+        aria-pressed={selecionado}
+        title={sub.titulo}
+        className="min-w-0 flex-1 break-normal px-1.5 py-1.5 text-left text-xs font-medium leading-tight text-gray-900"
+      >
         {sub.titulo}
-      </span>
-    </button>
+      </button>
+    </div>
   );
 }
 
@@ -368,26 +469,14 @@ function NoSubtopico({
 // ---------------------------------------------------------------------------
 
 function BadgeStatus({ estado }: { estado: Estado }) {
-  if (estado === "concluido") {
-    return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-medium text-emerald-800">
-        <Check size={12} />
-        Concluído
-      </span>
-    );
-  }
-  if (estado === "atual") {
-    return (
-      <span className="inline-flex items-center rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-medium text-sky-800">
-        Em andamento
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center rounded-full bg-gray-100 px-2.5 py-0.5 text-xs font-medium text-gray-700">
-      Disponível
-    </span>
-  );
+  const estilo =
+    estado === "concluido"
+      ? "text-emerald-700"
+      : estado === "atual"
+        ? "text-sky-800"
+        : "text-gray-600";
+  const rotulo = estado === "concluido" ? "Concluído" : estado === "atual" ? "Em andamento" : "Disponível";
+  return <span className={`text-xs font-medium ${estilo}`}>{rotulo}</span>;
 }
 
 function Etiqueta({ children }: { children: React.ReactNode }) {
@@ -398,57 +487,40 @@ function Etiqueta({ children }: { children: React.ReactNode }) {
   );
 }
 
-// Colunas que se ajustam à largura do painel (1 coluna se estreito, 2 ou mais se largo)
-const ESTILO_COLUNAS = {
-  display: "grid",
-  gridTemplateColumns: "repeat(auto-fit, minmax(11rem, 1fr))",
-  columnGap: 24,
-} as const;
-
 function SecaoResumo({ texto }: { texto?: string | null }) {
   if (!texto) return null;
   return (
-    <div
-      className="mt-4 rounded-lg border-l-4 p-3"
-      style={{ backgroundColor: COR_LAVANDA_BG, borderLeftColor: COR_SELECAO }}
-    >
-      <p className="mb-1 text-xs font-semibold uppercase tracking-wide" style={{ color: COR_ACCENT }}>
-        Em resumo
-      </p>
-      <p className="whitespace-pre-line text-sm leading-relaxed text-gray-700">{texto}</p>
-    </div>
+    <p className="whitespace-pre-line text-sm leading-snug text-[#0c0f4f]">{texto}</p>
   );
 }
 
+// Recursos são o foco da página: o cartão é o único em azul-marinho do painel
 function SecaoRecursos({ tipo, id }: { tipo: "topico" | "subitem"; id: number }) {
   return (
-    <div className="mt-5">
-      <h4 className="mb-2 flex items-center gap-2 text-sm font-semibold text-gray-900">
-        <BookOpen size={16} style={{ color: COR_ACCENT }} />
-        Recursos para aprender
-      </h4>
-      {/* key força o recarregamento dos recursos ao trocar de nó */}
-      <RecursosBadge key={`${tipo}-${id}`} tipo={tipo} id={id} readOnly />
-    </div>
+    <RecursosBadge
+      key={`${tipo}-${id}`}
+      tipo={tipo}
+      id={id}
+      readOnly
+      className="flex min-h-16 w-full items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-semibold text-white transition-opacity hover:opacity-90"
+      style={{ backgroundColor: COR_ACCENT, borderColor: COR_ACCENT }}
+    >
+      <BookOpen size={26} className="shrink-0 text-white" />
+      <span>Recursos para aprender</span>
+    </RecursosBadge>
   );
 }
 
 function SecaoAnotar({ titulo, rotulo }: { titulo: string; rotulo: string }) {
   return (
-    <div className="mt-5 rounded-lg border p-3" style={{ borderColor: COR_LAVANDA_BORDA }}>
-      <p className="text-sm font-semibold text-gray-900">Para fixar</p>
-      <p className="mt-1 text-sm leading-snug text-gray-600">
-        Explique “{titulo}” com as suas palavras e guarde no seu caderno.
-      </p>
-      <Link
-        href={`${ROTA_CADERNOS}?assunto=${encodeURIComponent(titulo)}`}
-        className="mt-3 inline-flex items-center gap-2 rounded-full border bg-white px-4 py-2 text-sm font-semibold transition-colors hover:bg-gray-50"
-        style={{ borderColor: COR_ACCENT, color: COR_ACCENT }}
-      >
-        <Pencil size={14} />
-        {rotulo}
-      </Link>
-    </div>
+    <Link
+      href={`${ROTA_CADERNOS}?assunto=${encodeURIComponent(titulo)}`}
+      className="flex min-h-16 items-center gap-3 rounded-xl border bg-white px-3 py-3 text-xs font-semibold leading-tight text-gray-800 transition-colors hover:bg-gray-50"
+      style={{ borderColor: "#d1d1d1" }}
+    >
+      <Pencil size={24} className="shrink-0 text-black" />
+      {rotulo}
+    </Link>
   );
 }
 
@@ -523,7 +595,7 @@ function PainelDetalhe({
           <button
             type="button"
             onClick={() => onSelecionar({ tipo: "topico", id: topico.id_topico })}
-            className="inline-flex items-center gap-1 pt-2 text-left text-xs text-gray-500 hover:text-gray-800"
+            className="inline-flex items-center gap-1 pt-2 text-left text-xs text-gray-600 hover:text-gray-900"
           >
             Etapa {idxTopico + 1}: {topico.titulo}
             <ChevronRight size={12} className="shrink-0" />
@@ -550,16 +622,13 @@ function PainelDetalhe({
           </div>
         </div>
 
-        <div className="mt-2">
-          <Etiqueta>Subtópico {doisDigitos(idxSub + 1)}</Etiqueta>
-        </div>
         <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
           {sub.titulo}
         </h3>
 
         <SecaoResumo texto={sub.descricao} />
 
-        <div style={ESTILO_COLUNAS}>
+        <div className="mt-5 flex flex-col gap-4">
           <SecaoRecursos tipo="subitem" id={sub.id_subitem} />
           <SecaoAnotar titulo={sub.titulo} rotulo="Anotar sobre este subtópico" />
         </div>
@@ -570,21 +639,35 @@ function PainelDetalhe({
   // ----- Tópico (etapa) -----
   if (topico) {
     const estado = estadoDoTopico(topico, etapaAtualId);
+    const proximoTopico = topicos[idxTopico + 1];
     const feitos = topico.subitens.filter((s) => s.estudado).length;
     return (
       <div>
         <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 pt-1.5">
-            <Etiqueta>Etapa {idxTopico + 1}</Etiqueta>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <span className="text-xs font-semibold text-gray-700">Etapa {idxTopico + 1}</span>
+            <span aria-hidden="true" className="text-xs text-gray-400">
+              ·
+            </span>
             <BadgeStatus estado={estado} />
           </div>
-          <BotaoIcone
-            ativo={topico.estudado}
-            rotulo={topico.estudado ? "Desmarcar etapa como concluída" : "Marcar etapa como concluída"}
-            onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
-          >
-            <Check size={18} />
-          </BotaoIcone>
+          <div className="flex shrink-0 items-center gap-2">
+            <BotaoIcone
+              ativo={topico.estudado}
+              rotulo={topico.estudado ? "Desmarcar etapa como concluída" : "Marcar etapa como concluída"}
+              onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
+            >
+              <Check size={18} />
+            </BotaoIcone>
+            {proximoTopico && (
+              <BotaoIcone
+                rotulo={`Ir para a etapa ${idxTopico + 2}: ${proximoTopico.titulo}`}
+                onClick={() => onSelecionar({ tipo: "topico", id: proximoTopico.id_topico })}
+              >
+                <ChevronRight size={18} />
+              </BotaoIcone>
+            )}
+          </div>
         </div>
 
         <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
@@ -593,48 +676,49 @@ function PainelDetalhe({
 
         <SecaoResumo texto={topico.descricao} />
 
-        <div style={ESTILO_COLUNAS}>
-          <div>
-            <SecaoRecursos tipo="topico" id={topico.id_topico} />
-            <SecaoAnotar titulo={topico.titulo} rotulo="Anotar sobre esta etapa" />
-          </div>
+        <div className="mt-5 flex flex-col gap-4">
+          <SecaoRecursos tipo="topico" id={topico.id_topico} />
 
           {topico.subitens.length > 0 && (
-            <div className="mt-5">
+            <section className="rounded-xl border bg-white p-3" style={{ borderColor: "#d1d1d1" }}>
               <h4 className="mb-2 flex items-center justify-between text-sm font-semibold text-gray-900">
                 Subtópicos
-                <span className="text-xs font-medium text-gray-500">
+                <span className="text-xs font-medium text-gray-600">
                   {feitos}/{topico.subitens.length}
                 </span>
               </h4>
-              <ul className="space-y-1.5">
-                {topico.subitens.map((s, i) => (
+              <ul className="space-y-0.5">
+                {topico.subitens.map((s) => (
                   <li key={s.id_subitem}>
                     <button
                       type="button"
                       onClick={() =>
                         onSelecionar({ tipo: "subitem", id: s.id_subitem, idTopico: topico.id_topico })
                       }
-                      className="flex w-full items-center gap-2 rounded-lg border bg-white px-3 py-2 text-left text-sm transition-colors hover:border-[#8f89e0]"
-                      style={{ borderColor: "#e4e1f5" }}
+                      className="flex w-full items-center gap-2 rounded-md px-1 py-1 text-left text-xs text-gray-800 transition-colors hover:bg-gray-50"
                     >
                       <span
+                        aria-hidden="true"
                         className="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2"
                         style={{
-                          borderColor: s.estudado ? COR_CONCLUIDO : "#9ca3af",
+                          borderColor: s.estudado ? COR_CONCLUIDO : "#6b7280",
                           backgroundColor: s.estudado ? COR_CONCLUIDO : "#ffffff",
                         }}
                       >
                         {s.estudado && <Check size={10} className="text-white" />}
                       </span>
-                      <span className="text-xs text-gray-500">{doisDigitos(i + 1)}</span>
-                      <span className="text-gray-900">{s.titulo}</span>
+                      <span className={`truncate ${s.estudado ? "text-gray-600" : ""}`}>{s.titulo}</span>
                     </button>
                   </li>
                 ))}
               </ul>
-            </div>
+            </section>
           )}
+
+          <SecaoAnotar
+            titulo={topico.titulo}
+            rotulo={topico.subitens.length > 0 ? "Anotar sobre este tópico" : "Anotar sobre esta etapa"}
+          />
         </div>
       </div>
     );
@@ -685,7 +769,7 @@ function PainelDetalhe({
         </div>
       )}
 
-      <p className="mt-5 text-sm leading-snug text-gray-500">
+      <p className="mt-5 text-sm leading-snug text-gray-600">
         Clique em uma etapa ou subtópico do mapa para ver o resumo, os recursos e anotar o que aprendeu.
       </p>
 
@@ -724,10 +808,12 @@ export default function RoadmapDetalheClientPage() {
   const [erro, setErro] = useState<string | null>(null);
   const [metaAtualizando, setMetaAtualizando] = useState(false);
 
-  const [selecao, setSelecao] = useState<Selecao>({ tipo: "raiz" });
+  // null = nenhum nó selecionado (painel fechado)
+  const [selecao, setSelecao] = useState<Selecao | null>(null);
   const [alturas, setAlturas] = useState<Record<string, number>>({});
-  const selecaoIniciada = useRef(false);
-  const painelRef = useRef<HTMLElement>(null);
+  const [larguraArea, setLarguraArea] = useState(0);
+  const areaArvoreRef = useRef<HTMLElement>(null);
+  const ladoPainelRef = useRef<Lado>("dir");
 
   useEffect(() => {
     if (!roadmapId) return;
@@ -740,25 +826,30 @@ export default function RoadmapDetalheClientPage() {
       .finally(() => setLoading(false));
   }, [roadmapId]);
 
-  // Na primeira carga, já deixa a etapa atual selecionada
-  useEffect(() => {
-    if (selecaoIniciada.current || topicos.length === 0) return;
-    selecaoIniciada.current = true;
-    const atual = topicos.find((t) => !t.estudado);
-    if (atual) setSelecao({ tipo: "topico", id: atual.id_topico });
-  }, [topicos]);
-
   // Guarda a altura real de cada card; o layout é recalculado quando ela muda
   const aoMedir = useCallback((chave: string, altura: number) => {
     setAlturas((prev) => (prev[chave] === altura ? prev : { ...prev, [chave]: altura }));
   }, []);
 
-  const layout = useMemo(() => calcularLayout(topicos, alturas), [topicos, alturas]);
+  // Largura disponível para a árvore: ela se estica até perto das bordas da tela
+  useLayoutEffect(() => {
+    const el = areaArvoreRef.current;
+    if (!el) return;
+    const medir = () => setLarguraArea(el.clientWidth);
+    medir();
+    const observador = new ResizeObserver(medir);
+    observador.observe(el);
+    return () => observador.disconnect();
+  }, [loading, roadmap, topicos.length]);
 
-  // Altura do banner: o painel e o degradê grudam logo abaixo dele
+  const layout = useMemo(
+    () => calcularLayout(topicos, alturas, larguraArea),
+    [topicos, alturas, larguraArea]
+  );
+
+  // Altura do banner e posição dos elementos fixos (banner, painel e desfoque)
   const bannerRef = useRef<HTMLElement>(null);
   const bannerSlotRef = useRef<HTMLDivElement>(null);
-  const painelSlotRef = useRef<HTMLDivElement>(null);
   const [elementosFixos, setElementosFixos] = useState<ElementosFixos | null>(null);
   const [alturaBanner, setAlturaBanner] = useState(0);
   useLayoutEffect(() => {
@@ -785,16 +876,11 @@ export default function RoadmapDetalheClientPage() {
       if (!bannerSlot || !bannerElement || !navbar || !areaRolagem) return;
 
       const areaRolagemRect = areaRolagem.getBoundingClientRect();
-      const alturaBannerFixa = bannerElement.getBoundingClientRect().height;
-      const painel = painelSlotRef.current?.getBoundingClientRect();
-      const proximaPosicao: ElementosFixos = {
+      setElementosFixos({
         topoNavbar: navbar.getBoundingClientRect().bottom,
-        alturaBanner: alturaBannerFixa,
+        alturaBanner: bannerElement.getBoundingClientRect().height,
         areaRolagem: { left: areaRolagemRect.left, width: areaRolagem.clientWidth },
-        painel: painel ? { left: painel.left, width: painel.width } : null,
-      };
-
-      setElementosFixos(proximaPosicao);
+      });
     };
 
     medirPosicoesFixas();
@@ -802,33 +888,31 @@ export default function RoadmapDetalheClientPage() {
     return () => window.removeEventListener("resize", medirPosicoesFixas);
   }, [alturaBanner, layout.largura, loading, roadmap, topicos.length]);
 
-  // O degradê só aparece depois que a árvore começa a passar por baixo do banner
-  const mapaRef = useRef<HTMLElement>(null);
-  const [rolou, setRolou] = useState(false);
+  // Fecha o painel ao clicar fora da árvore (e do próprio painel) ou com Esc
   useEffect(() => {
-    const verificar = () => {
-      const el = mapaRef.current;
-      if (!el) return;
-      const navbar = document.querySelector<HTMLElement>("[data-roadmap-navbar]");
-      const topoNavbar = navbar?.getBoundingClientRect().bottom ?? ALTURA_NAVBAR;
-      setRolou(el.getBoundingClientRect().top < topoNavbar + alturaBanner - 8);
-    };
-    verificar();
-    window.addEventListener("scroll", verificar, { passive: true });
-    window.addEventListener("resize", verificar);
-    return () => {
-      window.removeEventListener("scroll", verificar);
-      window.removeEventListener("resize", verificar);
-    };
-  }, [alturaBanner, loading, roadmap, topicos.length]);
+    if (!selecao) return;
 
-  // Clique no mapa: quando o painel fica abaixo do mapa, leva até ele
-  const selecionarNoMapa = (nova: Selecao) => {
-    setSelecao(nova);
-    if (typeof window !== "undefined" && window.innerWidth < 1280) {
-      painelRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
-    }
-  };
+    // Se uma janela (como a de recursos) estiver aberta, ela cuida dos próprios cliques
+    const temJanelaAberta = () =>
+      document.querySelector('[role="dialog"], [aria-modal="true"]') !== null;
+
+    const aoClicar = (evento: MouseEvent) => {
+      if (temJanelaAberta()) return;
+      const alvo = evento.target as HTMLElement | null;
+      if (alvo?.closest("[data-no], [data-painel], [data-banner]")) return;
+      setSelecao(null);
+    };
+    const aoTeclar = (evento: KeyboardEvent) => {
+      if (evento.key === "Escape" && !temJanelaAberta()) setSelecao(null);
+    };
+
+    document.addEventListener("click", aoClicar);
+    document.addEventListener("keydown", aoTeclar);
+    return () => {
+      document.removeEventListener("click", aoClicar);
+      document.removeEventListener("keydown", aoTeclar);
+    };
+  }, [selecao]);
 
   // Clique no painel: leva a tela até o nó escolhido
   const selecionarNoPainel = (nova: Selecao) => {
@@ -910,6 +994,11 @@ export default function RoadmapDetalheClientPage() {
     selecionarNoPainel({ tipo: "topico", id: etapaAtualId });
   };
 
+  // O painel abre sempre no lado oposto ao do nó selecionado (guarda o último lado
+  // para o desfoque sumir no lugar certo quando o painel fecha)
+  if (selecao) ladoPainelRef.current = ladoDoNo(selecao, layout.lados) === "dir" ? "esq" : "dir";
+  const ladoPainel = ladoPainelRef.current;
+
   if (loading) {
     return (
       <div className="min-h-screen" style={{ backgroundColor: COR_BG_PAGINA }}>
@@ -943,9 +1032,10 @@ export default function RoadmapDetalheClientPage() {
   const textoIcone = `${roadmap.titulo} ${roadmap.labels.join(" ")}`;
   const { raiz, posicoes } = layout;
 
-  // Linhas de ligação entre os nós (SVG)
+  // Galhos e tronco (SVG)
   const { troncoX, fimTronco, lados, centros } = layout;
-  const ligacoes: { d: string; feito: boolean; chave: string }[] = [];
+  type Ligacao = { d: string; feito: boolean; chave: string };
+  const ligacoes: Ligacao[] = [];
 
   topicos.forEach((t) => {
     const tp = posicoes[`t-${t.id_topico}`];
@@ -953,34 +1043,65 @@ export default function RoadmapDetalheClientPage() {
     const lado = lados[t.id_topico];
     const cy = centros[t.id_topico];
 
-    // Tronco -> tópico (traço horizontal curto)
+    // Tronco -> tópico: galho horizontal e reto
+    const xInicio = troncoX;
     const xTopico = lado === "dir" ? tp.x : tp.x + tp.w;
-    ligacoes.push({ chave: `tr-t-${t.id_topico}`, d: `M ${troncoX} ${cy} H ${xTopico}`, feito: t.estudado });
+    ligacoes.push({
+      chave: `tr-t-${t.id_topico}`,
+      d: `M ${xInicio} ${cy} H ${xTopico}`,
+      feito: t.estudado,
+    });
 
-    // Tópico -> subtópicos: haste curta, barra vertical e um ramo para cada subtópico
-    const xSaida = lado === "dir" ? tp.x + tp.w : tp.x;
-    const xBarra = xSaida + (lado === "dir" ? GAP_SUB / 2 : -GAP_SUB / 2);
-    if (t.subitens.length > 0) {
-      ligacoes.push({ chave: `t-haste-${t.id_topico}`, d: `M ${xSaida} ${cy} H ${xBarra}`, feito: t.estudado });
-    }
-    t.subitens.forEach((s) => {
+    t.subitens.forEach((s, i) => {
       const sp = posicoes[`s-${s.id_subitem}`];
       if (!sp) return;
       const xEntrada = lado === "dir" ? sp.x : sp.x + sp.w;
       const sy = sp.y + sp.h / 2;
+      const proporcaoSaida = (i + 1) / (t.subitens.length + 1);
+      let xSaida: number;
+      let ySaida: number;
+      if (Math.abs(sy - cy) <= tp.h * 0.1) {
+        xSaida = lado === "dir" ? tp.x + tp.w : tp.x;
+        ySaida = cy;
+      } else {
+        const fracaoX =
+          lado === "dir" ? 0.55 + proporcaoSaida * 0.35 : 0.45 - proporcaoSaida * 0.35;
+        xSaida = tp.x + tp.w * fracaoX;
+        ySaida = sy < cy ? tp.y : tp.y + tp.h;
+      }
+      let distanciaX = xEntrada - xSaida;
+      const distanciaY = Math.abs(sy - ySaida);
+      const faltaEspacoHorizontal = Math.max(
+        0,
+        distanciaY + TRECHO_HORIZONTAL_MINIMO - Math.abs(distanciaX)
+      );
+      if (faltaEspacoHorizontal > 0 && Math.abs(sy - cy) > tp.h * 0.1) {
+        const espacoNoNo = lado === "dir" ? xSaida - tp.x : tp.x + tp.w - xSaida;
+        const deslocamento = Math.min(faltaEspacoHorizontal, espacoNoNo);
+        xSaida -= Math.sign(distanciaX) * deslocamento;
+        distanciaX = xEntrada - xSaida;
+      }
+      const deslocamentoDiagonal = Math.min(distanciaY, Math.abs(distanciaX));
+      const xDiagonal = xSaida + Math.sign(distanciaX) * deslocamentoDiagonal;
       ligacoes.push({
         chave: `t-s-${s.id_subitem}`,
-        d: `M ${xBarra} ${cy} V ${sy} H ${xEntrada}`,
+        d: `M ${xSaida} ${ySaida} L ${xDiagonal} ${sy} H ${xEntrada}`,
         feito: s.estudado,
       });
     });
   });
-  // Linhas concluídas por último, para ficarem por cima das cinzas
+  // Galhos concluídos por último, para ficarem por cima dos pendentes
   ligacoes.sort((a, b) => Number(a.feito) - Number(b.feito));
 
-  // Tronco: cinza até o fim e verde até o último tópico concluído
+  // Tronco: madeira até o fim e verde até o último tópico concluído
   const concluidos = topicos.filter((t) => t.estudado).map((t) => centros[t.id_topico]);
   const fimConcluido = concluidos.length > 0 ? Math.max(...concluidos) : null;
+
+  const yPontaTronco = fimTronco + 36;
+
+  // Posições dos elementos que flutuam sobre a tela (só em telas largas)
+  const topoAbaixoBanner = elementosFixos ? elementosFixos.topoNavbar + elementosFixos.alturaBanner : 0;
+  const metadeArea = elementosFixos ? elementosFixos.areaRolagem.width / 2 : 0;
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: COR_BG_PAGINA, overflowX: "clip" }}>
@@ -991,6 +1112,7 @@ export default function RoadmapDetalheClientPage() {
       >
         <section
           ref={bannerRef}
+          data-banner=""
           className="relative border-b px-4 py-4 sm:px-6 lg:px-8"
           style={{
             backgroundColor: COR_BG_HEADER,
@@ -1065,7 +1187,7 @@ export default function RoadmapDetalheClientPage() {
               {/* Progresso */}
               {totalItens > 0 ? (
                 <div className="min-w-0">
-                  <div className="mb-1 flex items-center justify-between text-xs text-gray-500">
+                  <div className="mb-1 flex items-center justify-between text-xs text-gray-600">
                     <span>Progresso</span>
                     <span className="font-semibold" style={{ color: COR_ACCENT }}>
                       {percentual}%
@@ -1092,7 +1214,7 @@ export default function RoadmapDetalheClientPage() {
 
               {/* Legenda */}
               <ul
-                className="flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border bg-white/70 px-3 py-2 text-xs text-gray-600"
+                className="flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border bg-white/70 px-3 py-2 text-[11px] text-gray-700"
                 style={{ borderColor: COR_BORDA }}
               >
                 <li className="flex items-center gap-1.5">
@@ -1128,143 +1250,175 @@ export default function RoadmapDetalheClientPage() {
         </section>
       </div>
 
-      <main className="relative max-w-7xl 2xl:max-w-[90rem] mx-auto px-4 sm:px-6 lg:px-8 py-8">
+      {/* A árvore ocupa toda a largura da tela, centralizada */}
+      <main className="relative px-4 py-8 sm:px-6">
         {erro && <p className="mb-4 text-center text-sm text-red-500">{erro}</p>}
 
-        {/* Painel de detalhes à esquerda (largo) e a árvore à direita */}
-        <div
-          className="grid gap-6 xl:grid-cols-[minmax(24rem,1fr)_var(--largura-mapa)]"
-          style={
-            {
-              "--largura-mapa": `${layout.largura}px`,
-            } as React.CSSProperties
-          }
-        >
-          {topicos.length === 0 ? (
-            <p className="text-center text-gray-400">Nenhum tópico disponível ainda.</p>
-          ) : (
-            <>
-              <div
-                ref={painelSlotRef}
-                aria-hidden="true"
-                className="hidden xl:col-start-1 xl:row-start-1 xl:block"
-              />
-
-              {/* Mapa em árvore */}
-              <section
-                ref={mapaRef}
-                aria-label="Mapa da trilha"
-                className="min-w-0 xl:col-start-2 xl:row-start-1"
-              >
-                {/* Degradê transparente: suaviza o corte da árvore sob o banner ao rolar */}
-                <div
+        {topicos.length === 0 ? (
+          <p className="text-center text-gray-400">Nenhum tópico disponível ainda.</p>
+        ) : (
+          <section ref={areaArvoreRef} aria-label="Mapa da trilha" className="min-w-0">
+            <div className="overflow-x-auto pb-4">
+              <div className="relative mx-auto" style={{ width: layout.largura, height: layout.altura }}>
+                <svg
+                  width={layout.largura}
+                  height={layout.altura}
+                  className="pointer-events-none absolute inset-0"
                   aria-hidden="true"
-                  className="pointer-events-none sticky z-[5] -mb-14 hidden h-14 transition-opacity duration-300 xl:block"
-                  style={{
-                    top: alturaBanner,
-                    opacity: rolou ? 1 : 0,
-                    background: `linear-gradient(to bottom, ${COR_BG_PAGINA} 0%, ${COR_BG_PAGINA}cc 40%, ${COR_BG_PAGINA}00 100%)`,
-                  }}
-                />
-          {/* A árvore da trilha, direto sobre a página (rola só em telas estreitas) */}
-          <div className="overflow-x-auto pb-4">
-            <div className="relative mx-auto" style={{ width: layout.largura, height: layout.altura }}>
-              <svg
-                width={layout.largura}
-                height={layout.altura}
-                className="pointer-events-none absolute inset-0"
-                aria-hidden="true"
-              >
-                <path
-                  d={`M ${troncoX} ${raiz.y + raiz.h} V ${fimTronco}`}
-                  fill="none"
-                  strokeWidth={2}
-                  strokeLinecap="round"
-                    strokeLinejoin="round"
-                  stroke={COR_LINHA}
-                />
-                {fimConcluido !== null && (
+                >
+                  <defs>
+                    <clipPath id="tronco-concluido">
+                      <rect x={0} y={0} width={layout.largura} height={fimConcluido ?? 0} />
+                    </clipPath>
+                  </defs>
+
+                  {/* Tronco ondulado */}
                   <path
-                    d={`M ${troncoX} ${raiz.y + raiz.h} V ${fimConcluido}`}
+                    d={caminhoTronco(troncoX, raiz.y + raiz.h - 6, yPontaTronco)}
                     fill="none"
-                    strokeWidth={2}
+                    stroke={COR_LINHA}
+                    strokeWidth={ESPESSURA_GALHO}
                     strokeLinecap="round"
                     strokeLinejoin="round"
-                    stroke={COR_CONCLUIDO}
                   />
-                )}
-                {ligacoes.map((l) => (
-                  <path
-                    key={l.chave}
-                    d={l.d}
-                    fill="none"
-                    strokeWidth={2}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    stroke={l.feito ? COR_CONCLUIDO : COR_LINHA}
-                  />
-                ))}
-              </svg>
+                  {fimConcluido !== null && (
+                    <path
+                      d={caminhoTronco(troncoX, raiz.y + raiz.h - 6, yPontaTronco)}
+                      fill="none"
+                      stroke={COR_CONCLUIDO}
+                      strokeWidth={ESPESSURA_GALHO}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      clipPath="url(#tronco-concluido)"
+                    />
+                  )}
 
-              <NoRaiz
-                pos={raiz}
-                titulo={roadmap.titulo}
-                texto={textoIcone}
-                percentual={percentual}
-                selecionado={selecao.tipo === "raiz"}
-                onClick={() => selecionarNoMapa({ tipo: "raiz" })}
-                aoMedir={aoMedir}
-              />
-
-              {topicos.map((t, i) => (
-                <div key={t.id_topico}>
-                  <NoTopico
-                    pos={posicoes[`t-${t.id_topico}`]}
-                    indice={i}
-                    topico={t}
-                    estado={estadoDoTopico(t, etapaAtualId)}
-                    selecionado={selecao.tipo === "topico" && selecao.id === t.id_topico}
-                    onClick={() => selecionarNoMapa({ tipo: "topico", id: t.id_topico })}
-                    aoMedir={aoMedir}
-                  />
-                  {t.subitens.map((s) => (
-                    <NoSubtopico
-                      key={s.id_subitem}
-                      pos={posicoes[`s-${s.id_subitem}`]}
-                      sub={s}
-                      selecionado={selecao.tipo === "subitem" && selecao.id === s.id_subitem}
-                      onClick={() =>
-                        selecionarNoMapa({ tipo: "subitem", id: s.id_subitem, idTopico: t.id_topico })
-                      }
-                      aoMedir={aoMedir}
+                  {/* Galhos */}
+                  {ligacoes.map((l) => (
+                    <path
+                      key={l.chave}
+                      d={l.d}
+                      fill="none"
+                      strokeWidth={ESPESSURA_GALHO}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      stroke={l.feito ? COR_CONCLUIDO : COR_LINHA}
                     />
                   ))}
-                </div>
-              ))}
-            </div>
-          </div>
-              </section>
+                </svg>
 
-              {/* Painel de detalhes */}
-        <aside
-          ref={painelRef}
-          aria-live="polite"
-          className="scroll-mt-24 self-start xl:col-start-1 xl:row-start-1 rounded-2xl border bg-white p-5 shadow-sm xl:flex xl:flex-col xl:overflow-hidden"
+                {/* Número de cada etapa no tronco: mostra a ordem de leitura */}
+                {topicos.map((t, i) => {
+                  const estado = estadoDoTopico(t, etapaAtualId);
+                  const cy = centros[t.id_topico];
+                  const cor = estado === "concluido" ? COR_CONCLUIDO : estado === "atual" ? COR_SELECAO : COR_ACCENT;
+                  return (
+                    <span
+                      key={`marco-${t.id_topico}`}
+                      aria-hidden="true"
+                      className="pointer-events-none absolute z-[1] flex h-7 w-7 items-center justify-center rounded-full border-2 text-xs font-bold"
+                      style={{
+                        left: troncoX - 14,
+                        top: cy - 14,
+                        boxShadow: `0 0 0 4px ${COR_BG_PAGINA}`,
+                        borderColor: cor,
+                        backgroundColor: estado === "disponivel" ? COR_BG_PAGINA : cor,
+                        color: estado === "disponivel" ? COR_ACCENT : "#ffffff",
+                      }}
+                    >
+                      {estado === "concluido" ? <Check size={13} /> : i + 1}
+                    </span>
+                  );
+                })}
+
+                <NoRaiz
+                  pos={raiz}
+                  titulo={roadmap.titulo}
+                  texto={textoIcone}
+                  selecionado={selecao?.tipo === "raiz"}
+                  onClick={() => setSelecao({ tipo: "raiz" })}
+                  aoMedir={aoMedir}
+                />
+
+                {topicos.map((t) => (
+                  <div key={t.id_topico}>
+                    <NoTopico
+                      pos={posicoes[`t-${t.id_topico}`]}
+                      topico={t}
+                      estado={estadoDoTopico(t, etapaAtualId)}
+                      selecionado={selecao?.tipo === "topico" && selecao.id === t.id_topico}
+                      onClick={() => setSelecao({ tipo: "topico", id: t.id_topico })}
+                      aoMedir={aoMedir}
+                    />
+                    {t.subitens.map((s) => (
+                      <NoSubtopico
+                        key={s.id_subitem}
+                        pos={posicoes[`s-${s.id_subitem}`]}
+                        sub={s}
+                        selecionado={selecao?.tipo === "subitem" && selecao.id === s.id_subitem}
+                        onClick={() => setSelecao({ tipo: "subitem", id: s.id_subitem, idTopico: t.id_topico })}
+                        onToggle={() => handleToggleSubitem(t.id_topico, s.id_subitem, !s.estudado)}
+                        aoMedir={aoMedir}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+      </main>
+
+      {/* Desfoque do lado em que o painel aparece (só em telas largas) */}
+      {elementosFixos && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none fixed z-[5] transition-opacity duration-200"
           style={{
-            borderColor: COR_LAVANDA_BORDA,
-            ...(elementosFixos?.painel
+            top: topoAbaixoBanner,
+            bottom: 0,
+            width: metadeArea,
+            left: ladoPainel === "esq" ? elementosFixos.areaRolagem.left : elementosFixos.areaRolagem.left + metadeArea,
+            opacity: selecao ? 1 : 0,
+            backdropFilter: "blur(5px)",
+            WebkitBackdropFilter: "blur(5px)",
+            backgroundColor: "rgba(253, 246, 226, 0.35)",
+            // borda suave junto ao tronco, para não cortar a raiz de forma seca
+            maskImage: `linear-gradient(to ${ladoPainel === "esq" ? "right" : "left"}, black 0%, black 88%, transparent 100%)`,
+            WebkitMaskImage: `linear-gradient(to ${ladoPainel === "esq" ? "right" : "left"}, black 0%, black 88%, transparent 100%)`,
+          }}
+        />
+      )}
+
+      {/* Painel de detalhes: no lado oposto ao do nó (gaveta embaixo em telas menores) */}
+      {selecao && (
+        <aside
+          data-painel=""
+          aria-live="polite"
+          aria-label="Detalhes do item selecionado"
+          className={
+            elementosFixos
+              ? "fixed z-10 flex flex-col overflow-hidden rounded-2xl border-2 p-5 shadow-xl"
+              : "fixed inset-x-0 bottom-0 z-30 flex max-h-[65vh] flex-col overflow-hidden rounded-t-2xl border-2 p-5 shadow-2xl"
+          }
+          style={{
+            borderColor: COR_SELECAO,
+            backgroundColor: COR_LAVANDA_BG,
+            ...(elementosFixos
               ? {
-                  position: "fixed" as const,
-                  top: elementosFixos.topoNavbar + elementosFixos.alturaBanner + 32,
-                  left: elementosFixos.painel.left,
-                  width: elementosFixos.painel.width,
-                  maxHeight: `calc(100vh - ${elementosFixos.topoNavbar + elementosFixos.alturaBanner + 48}px)`,
-                  zIndex: 10,
+                  top: "50%",
+                  transform: "translateY(-50%)",
+                  width: LARGURA_PAINEL,
+                  left:
+                    ladoPainel === "esq"
+                      ? elementosFixos.areaRolagem.left + 96
+                      : elementosFixos.areaRolagem.left + elementosFixos.areaRolagem.width - LARGURA_PAINEL - 96,
+                  maxHeight: "calc(100vh - 128px)",
                 }
               : {}),
           }}
         >
-          <div className="xl:min-h-0 xl:flex-1 xl:overflow-y-auto">
+          <div className="min-h-0 flex-1 overflow-y-auto">
             <PainelDetalhe
               selecao={selecao}
               roadmap={roadmap}
@@ -1278,10 +1432,7 @@ export default function RoadmapDetalheClientPage() {
             />
           </div>
         </aside>
-            </>
-          )}
-        </div>
-      </main>
+      )}
     </div>
   );
 }

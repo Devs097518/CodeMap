@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
+import type { CSSProperties, ReactNode } from "react";
 import { Link2, X, Plus, Pencil, Trash2 } from "lucide-react";
 import {
   listarRecursos,
@@ -12,7 +13,21 @@ import {
 } from "@/service/recurso-service";
 import { ConfirmModal } from "@/components/ConfirmModal";
 
-function RecursosBadge({ tipo, id, readOnly = false }: { tipo: TipoItem; id: number; readOnly?: boolean }) {
+function RecursosBadge({
+  tipo,
+  id,
+  readOnly = false,
+  className,
+  style,
+  children,
+}: {
+  tipo: TipoItem;
+  id: number;
+  readOnly?: boolean;
+  className?: string;
+  style?: CSSProperties;
+  children?: ReactNode;
+}) {
   const [recursos, setRecursos] = useState<Recurso[] | null>(null);
   const [modalAberto, setModalAberto] = useState(false);
 
@@ -31,14 +46,19 @@ function RecursosBadge({ tipo, id, readOnly = false }: { tipo: TipoItem; id: num
     <>
       <button
         onClick={() => setModalAberto(true)}
-        className="flex items-center gap-1.5 text-sl text-gray-600 hover:text-gray-800 mt-2"
+        className={className ?? "mt-2 flex items-center gap-1.5 text-sl text-gray-600 hover:text-gray-800"}
+        style={style}
       >
-        <Link2 size={18} />
-        {recursos === null
-          ? "carregando..."
-          : recursos.length > 0
-          ? `${recursos.length} recurso${recursos.length > 1 ? "s" : ""}`
-          : "Sem recursos ainda"}
+        {children ?? (
+          <>
+            <Link2 size={18} />
+            {recursos === null
+              ? "carregando..."
+              : recursos.length > 0
+                ? `${recursos.length} recurso${recursos.length > 1 ? "s" : ""}`
+                : "Sem recursos ainda"}
+          </>
+        )}
       </button>
 
       {modalAberto && (
