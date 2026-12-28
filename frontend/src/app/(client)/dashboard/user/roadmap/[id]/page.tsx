@@ -25,7 +25,7 @@ import RecursosBadge from "@/components/RecursoModal";
 const COR_BG_PAGINA = "#fdf6e2";
 const COR_BG_HEADER = "#fbf1ce";
 const COR_BORDA = "#ecdfad";
-const COR_LINHA = "#a08f5c"; // "madeira": troncos e galhos que ainda não foram percorridos
+const COR_LINHA = "#afa37f"; // "madeira": troncos e galhos que ainda não foram percorridos
 const COR_ACCENT = "#0C0F4F";
 
 const COR_LAVANDA_BG = "#f4f2ff";
@@ -53,15 +53,17 @@ const NODE_W_MAX = 260;
 const SUB_W_MIN = 150; // largura dos cards de subtópico: cresce com a tela
 const SUB_W_MAX = 260;
 const NODE_H = 84; // altura mínima do tópico (cresce conforme o texto)
-const SUB_GAP = 10;
-const GAP_TRONCO = 30; // tronco -> tópico (mínimo; a sobra de largura aumenta um pouco)
-const GAP_SUB = 34; // tópico -> subtópicos (mínimo; a sobra de largura aumenta um pouco)
+const SUB_GAP = 24;
+const GAP_TRONCO = 48; // tronco -> tópico (mínimo; a sobra de largura aumenta um pouco)
+const GAP_SUB = 160; // tópico -> subtópicos (mínimo; deixa espaço para abrir os galhos)
 const GAP_Y = 28; // espaço vertical entre blocos do mesmo lado
 const PASSO_MIN = 84; // distância mínima entre tópicos consecutivos (zigue-zague)
 const LARGURA_MAX_ARVORE = 1600; // em telas muito largas a árvore para de crescer e fica centralizada
 const LARGURA_PAINEL = 416; // painel de detalhes (26rem)
-const ESPESSURA_GALHO = 3;
+const ESPESSURA_GALHO = 4;
+const AFASTAMENTO_NOS = 8;
 const TRECHO_HORIZONTAL_MINIMO = 8;
+const COMPRIMENTO_BARRA_SUB = 64;
 
 // ---------------------------------------------------------------------------
 // Tipos e helpers
@@ -77,7 +79,6 @@ type Pos = { x: number; y: number; w: number; h: number };
 type PosicaoViewport = { left: number; width: number };
 type ElementosFixos = {
   topoNavbar: number;
-  alturaBanner: number;
   areaRolagem: PosicaoViewport;
 };
 type Lado = "esq" | "dir";
@@ -110,20 +111,17 @@ const ESTILO_ESTADO: Record<Estado, { borda: string; fundo: string }> = {
 
 const limitar = (valor: number, min: number, max: number) => Math.min(max, Math.max(min, valor));
 
-// Número "aleatório" estável (0 a 1) a partir de um id: dá variação natural
-// aos galhos sem que o desenho mude a cada renderização.
-function pseudo(n: number, sal = 1) {
-  const x = Math.sin(n * 12.9898 + sal * 78.233) * 43758.5453;
-  return x - Math.floor(x);
-}
-
-// Ajusta cada subtópico ao título, respeitando a largura disponível.
+// Estima as dimensões iniciais do subtópico; o navegador mede o tamanho real.
 function descreverSub(titulo: string, larguraMax: number) {
   const palavras = titulo.trim().split(/\s+/).filter(Boolean);
   const maiorPalavra = palavras.reduce((maior, palavra) => Math.max(maior, palavra.length), 0);
-  const larguraNatural = limitar(46 + titulo.trim().length * 6.2, 54, larguraMax);
-  const larguraPalavra = 46 + maiorPalavra * 7.5;
-  const largura = Math.round(Math.max(larguraNatural, larguraPalavra));
+  const largura = Math.round(
+    limitar(
+      Math.max(46 + titulo.trim().length * 6.2, 46 + maiorPalavra * 7.5),
+      54,
+      larguraMax
+    )
+  );
   const caracteresPorLinha = Math.max(1, Math.floor((largura - 46) / 6.2));
   let linhas = 0;
   let caracteresNaLinha = 0;
@@ -163,6 +161,7 @@ function ladoDoNo(sel: Selecao, lados: Record<number, Lado>): Lado {
 function calcularLayout(
   topicos: TopicoComProgresso[],
   alturas: Record<string, number>,
+  largurasSubs: Record<string, number>,
   larguraArea: number
 ) {
   const larguraAlvo = limitar(larguraArea, 0, LARGURA_MAX_ARVORE);
@@ -171,7 +170,7 @@ function calcularLayout(
   const nodeW = limitar(util * 0.5, NODE_W_MIN, NODE_W_MAX);
   const subW = limitar(util - nodeW, SUB_W_MIN, SUB_W_MAX);
   const sobra = Math.max(0, util - nodeW - subW);
-  const gapSub = GAP_SUB + Math.min(sobra * 0.25, 20);
+  const gapSub = GAP_SUB + Math.min(sobra * 0.4, 40);
   const gapTronco = GAP_TRONCO + Math.min(sobra * 0.4, 24);
 
   const larguraLado = subW + gapSub + nodeW + gapTronco;
@@ -196,8 +195,10 @@ function calcularLayout(
     const alturaTopico = alturas[`t-${t.id_topico}`] ?? NODE_H;
     const dimensoesSubs = t.subitens.map((s) => descreverSub(s.titulo, subW));
     const alturasSubs = t.subitens.map((s, j) => alturas[`s-${s.id_subitem}`] ?? dimensoesSubs[j].h);
-    // espaço antes de cada item: varia, então os subtópicos não ficam em intervalos iguais
-    const espacos = t.subitens.map((s) => SUB_GAP + Math.round(pseudo(s.id_subitem, 13) * 16));
+    const largurasSubsReais = t.subitens.map(
+      (s, j) => largurasSubs[`s-${s.id_subitem}`] ?? dimensoesSubs[j].w
+    );
+    const espacos = t.subitens.map(() => SUB_GAP);
     const alturaSubs =
       alturasSubs.reduce((acc, h) => acc + h, 0) + espacos.slice(1).reduce((acc, e) => acc + e, 0);
     const alturaBloco = Math.max(alturaTopico, alturaSubs);
@@ -221,12 +222,9 @@ function calcularLayout(
     const subX = lado === "dir" ? x + nodeW + gapSub : x - gapSub - subW;
     let yAtual = cy - alturaSubs / 2;
     t.subitens.forEach((s, j) => {
-      const { w } = dimensoesSubs[j];
-      // distância do tópico: cada item se afasta um pouco diferente, até o limite da coluna
-      const folga = Math.max(0, subW - w);
-      const afastamento = Math.min(28, Math.round(folga * (0.1 + 0.9 * pseudo(s.id_subitem, 12))));
+      const w = largurasSubsReais[j];
       posicoes[`s-${s.id_subitem}`] = {
-        x: lado === "dir" ? subX + afastamento : subX + folga - afastamento,
+        x: lado === "dir" ? subX : subX + subW - w,
         y: yAtual,
         w,
         h: alturasSubs[j],
@@ -246,6 +244,7 @@ function calcularLayout(
     troncoX,
     gapSub,
     gapTronco,
+    subW,
     fimTronco: topicos.length > 0 ? cyAnterior : raiz.y + raiz.h,
     largura,
     altura: alturaMax + PAD,
@@ -256,22 +255,26 @@ function calcularLayout(
 // Nós do mapa
 // ---------------------------------------------------------------------------
 
-// Mede a altura real do card e avisa a página, que recalcula o layout
+// Mede as dimensões reais do card para recalcular o layout.
 function useMedirAltura<T extends HTMLElement>(
   chave: string,
-  aoMedir: (chave: string, altura: number) => void
+  aoMedir: (chave: string, altura: number) => void,
+  aoMedirLargura?: (chave: string, largura: number) => void
 ) {
   const ref = useRef<T>(null);
 
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const medir = () => aoMedir(chave, el.offsetHeight);
+    const medir = () => {
+      aoMedir(chave, el.offsetHeight);
+      aoMedirLargura?.(chave, el.offsetWidth);
+    };
     medir();
     const observador = new ResizeObserver(medir);
     observador.observe(el);
     return () => observador.disconnect();
-  }, [chave, aoMedir]);
+  }, [chave, aoMedir, aoMedirLargura]);
 
   return ref;
 }
@@ -350,7 +353,7 @@ function NoTopico({
       onClick={onClick}
       aria-pressed={selecionado}
       title={topico.titulo}
-      className="absolute flex flex-col justify-center gap-1.5 rounded-xl border-2 px-4 py-3 text-left shadow-sm transition-shadow hover:shadow-md"
+      className="absolute flex flex-col justify-center gap-1.5 rounded-xl border-4 px-4 py-3 text-left shadow-sm transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
@@ -402,20 +405,24 @@ function NoTopico({
 function NoSubtopico({
   pos,
   sub,
+  larguraMax,
   selecionado,
   onClick,
   onToggle,
   aoMedir,
+  aoMedirLargura,
 }: {
   pos: Pos;
   sub: Subitem;
+  larguraMax: number;
   selecionado: boolean;
   onClick: () => void;
   onToggle: () => void;
   aoMedir: (chave: string, altura: number) => void;
+  aoMedirLargura: (chave: string, largura: number) => void;
 }) {
   const chave = `s-${sub.id_subitem}`;
-  const ref = useMedirAltura<HTMLDivElement>(chave, aoMedir);
+  const ref = useMedirAltura<HTMLDivElement>(chave, aoMedir, aoMedirLargura);
   const rotuloToggle = sub.estudado
     ? `Desmarcar "${sub.titulo}" como concluído`
     : `Marcar "${sub.titulo}" como concluído`;
@@ -426,12 +433,14 @@ function NoSubtopico({
       ref={ref}
       id={`no-${chave}`}
       data-no=""
-      className="absolute flex items-center gap-0.5 rounded-xl border px-2 transition-shadow hover:shadow-md"
+      className="absolute flex items-center gap-0.5 rounded-xl border-3 px-2 transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
-        width: pos.w,
-        minHeight: pos.h,
+        width: "max-content",
+        minWidth: 54,
+        maxWidth: larguraMax,
+        minHeight: 30,
         borderColor: sub.estudado ? COR_CONCLUIDO : "#d9cfa5",
         backgroundColor: sub.estudado ? "#ecfdf5" : "#fffdf6",
         boxShadow: selecionado ? ANEL_SELECAO : undefined,
@@ -456,7 +465,7 @@ function NoSubtopico({
         onClick={onClick}
         aria-pressed={selecionado}
         title={sub.titulo}
-        className="min-w-0 flex-1 break-normal px-1.5 py-1.5 text-left text-xs font-medium leading-tight text-gray-900"
+        className="min-w-0 flex-1 break-words px-1.5 py-1.5 text-left text-sm font-medium leading-tight text-gray-800"
       >
         {sub.titulo}
       </button>
@@ -811,6 +820,7 @@ export default function RoadmapDetalheClientPage() {
   // null = nenhum nó selecionado (painel fechado)
   const [selecao, setSelecao] = useState<Selecao | null>(null);
   const [alturas, setAlturas] = useState<Record<string, number>>({});
+  const [largurasSubs, setLargurasSubs] = useState<Record<string, number>>({});
   const [larguraArea, setLarguraArea] = useState(0);
   const areaArvoreRef = useRef<HTMLElement>(null);
   const ladoPainelRef = useRef<Lado>("dir");
@@ -830,6 +840,9 @@ export default function RoadmapDetalheClientPage() {
   const aoMedir = useCallback((chave: string, altura: number) => {
     setAlturas((prev) => (prev[chave] === altura ? prev : { ...prev, [chave]: altura }));
   }, []);
+  const aoMedirLarguraSub = useCallback((chave: string, largura: number) => {
+    setLargurasSubs((prev) => (prev[chave] === largura ? prev : { ...prev, [chave]: largura }));
+  }, []);
 
   // Largura disponível para a árvore: ela se estica até perto das bordas da tela
   useLayoutEffect(() => {
@@ -843,25 +856,12 @@ export default function RoadmapDetalheClientPage() {
   }, [loading, roadmap, topicos.length]);
 
   const layout = useMemo(
-    () => calcularLayout(topicos, alturas, larguraArea),
-    [topicos, alturas, larguraArea]
+    () => calcularLayout(topicos, alturas, largurasSubs, larguraArea),
+    [topicos, alturas, largurasSubs, larguraArea]
   );
 
-  // Altura do banner e posição dos elementos fixos (banner, painel e desfoque)
-  const bannerRef = useRef<HTMLElement>(null);
-  const bannerSlotRef = useRef<HTMLDivElement>(null);
+  // Posição dos elementos flutuantes sobre a tela (painel e desfoque)
   const [elementosFixos, setElementosFixos] = useState<ElementosFixos | null>(null);
-  const [alturaBanner, setAlturaBanner] = useState(0);
-  useLayoutEffect(() => {
-    const el = bannerRef.current;
-    if (!el) return;
-    const medir = () => setAlturaBanner(el.offsetHeight);
-    medir();
-    const observador = new ResizeObserver(medir);
-    observador.observe(el);
-    return () => observador.disconnect();
-  }, [loading, roadmap]);
-
   useLayoutEffect(() => {
     const medirPosicoesFixas = () => {
       if (!window.matchMedia("(min-width: 1280px)").matches) {
@@ -869,16 +869,13 @@ export default function RoadmapDetalheClientPage() {
         return;
       }
 
-      const bannerSlot = bannerSlotRef.current;
-      const bannerElement = bannerRef.current;
       const navbar = document.querySelector<HTMLElement>("[data-roadmap-navbar]");
       const areaRolagem = document.querySelector<HTMLElement>("[data-roadmap-scroll-container]");
-      if (!bannerSlot || !bannerElement || !navbar || !areaRolagem) return;
+      if (!navbar || !areaRolagem) return;
 
       const areaRolagemRect = areaRolagem.getBoundingClientRect();
       setElementosFixos({
         topoNavbar: navbar.getBoundingClientRect().bottom,
-        alturaBanner: bannerElement.getBoundingClientRect().height,
         areaRolagem: { left: areaRolagemRect.left, width: areaRolagem.clientWidth },
       });
     };
@@ -886,7 +883,7 @@ export default function RoadmapDetalheClientPage() {
     medirPosicoesFixas();
     window.addEventListener("resize", medirPosicoesFixas);
     return () => window.removeEventListener("resize", medirPosicoesFixas);
-  }, [alturaBanner, layout.largura, loading, roadmap, topicos.length]);
+  }, [layout.largura, loading, roadmap, topicos.length]);
 
   // Fecha o painel ao clicar fora da árvore (e do próprio painel) ou com Esc
   useEffect(() => {
@@ -1042,50 +1039,56 @@ export default function RoadmapDetalheClientPage() {
     if (!tp) return;
     const lado = lados[t.id_topico];
     const cy = centros[t.id_topico];
+    const direcao = lado === "dir" ? 1 : -1;
 
     // Tronco -> tópico: galho horizontal e reto
     const xInicio = troncoX;
-    const xTopico = lado === "dir" ? tp.x : tp.x + tp.w;
+    const xBordaTopico = lado === "dir" ? tp.x : tp.x + tp.w;
+    const xTopico = xBordaTopico - direcao * AFASTAMENTO_NOS;
     ligacoes.push({
       chave: `tr-t-${t.id_topico}`,
       d: `M ${xInicio} ${cy} H ${xTopico}`,
       feito: t.estudado,
     });
 
-    t.subitens.forEach((s, i) => {
+    const subitens = t.subitens.flatMap((s) => {
       const sp = posicoes[`s-${s.id_subitem}`];
-      if (!sp) return;
-      const xEntrada = lado === "dir" ? sp.x : sp.x + sp.w;
+      if (!sp) return [];
+      const xBordaEntrada = lado === "dir" ? sp.x : sp.x + sp.w;
+      const xEntrada = xBordaEntrada - direcao * AFASTAMENTO_NOS;
       const sy = sp.y + sp.h / 2;
-      const proporcaoSaida = (i + 1) / (t.subitens.length + 1);
-      let xSaida: number;
-      let ySaida: number;
-      if (Math.abs(sy - cy) <= tp.h * 0.1) {
-        xSaida = lado === "dir" ? tp.x + tp.w : tp.x;
-        ySaida = cy;
-      } else {
-        const fracaoX =
-          lado === "dir" ? 0.55 + proporcaoSaida * 0.35 : 0.45 - proporcaoSaida * 0.35;
-        xSaida = tp.x + tp.w * fracaoX;
-        ySaida = sy < cy ? tp.y : tp.y + tp.h;
-      }
-      let distanciaX = xEntrada - xSaida;
-      const distanciaY = Math.abs(sy - ySaida);
-      const faltaEspacoHorizontal = Math.max(
-        0,
-        distanciaY + TRECHO_HORIZONTAL_MINIMO - Math.abs(distanciaX)
-      );
-      if (faltaEspacoHorizontal > 0 && Math.abs(sy - cy) > tp.h * 0.1) {
-        const espacoNoNo = lado === "dir" ? xSaida - tp.x : tp.x + tp.w - xSaida;
-        const deslocamento = Math.min(faltaEspacoHorizontal, espacoNoNo);
-        xSaida -= Math.sign(distanciaX) * deslocamento;
-        distanciaX = xEntrada - xSaida;
-      }
-      const deslocamentoDiagonal = Math.min(distanciaY, Math.abs(distanciaX));
-      const xDiagonal = xSaida + Math.sign(distanciaX) * deslocamentoDiagonal;
+      return [{ s, xEntrada, sy }];
+    });
+    const xBordaSaida = lado === "dir" ? tp.x + tp.w : tp.x;
+    const xSaida = xBordaSaida + direcao * AFASTAMENTO_NOS;
+    const distanciaX = subitens.length
+      ? Math.max(0, direcao * (subitens[0].xEntrada - xSaida))
+      : 0;
+    const xJuncao = xSaida + direcao * Math.min(20, distanciaX * 0.3);
+    const comprimentoBarra = Math.min(
+      COMPRIMENTO_BARRA_SUB,
+      Math.max(0, distanciaX - Math.abs(xJuncao - xSaida) - TRECHO_HORIZONTAL_MINIMO)
+    );
+    const xInicioBarra = subitens.length
+      ? subitens[0].xEntrada - direcao * comprimentoBarra
+      : xJuncao;
+
+    if (subitens.length > 0) {
+      ligacoes.push({
+        chave: `t-s-ramo-${t.id_topico}`,
+        d: `M ${xSaida} ${cy} H ${xJuncao}`,
+        feito: t.estudado,
+      });
+    }
+
+    subitens.forEach(({ s, xEntrada, sy }) => {
+      const caminho =
+        Math.abs(sy - cy) < 1
+          ? `M ${xJuncao} ${cy} H ${xEntrada}`
+          : `M ${xJuncao} ${cy} L ${xInicioBarra} ${sy} H ${xEntrada}`;
       ligacoes.push({
         chave: `t-s-${s.id_subitem}`,
-        d: `M ${xSaida} ${ySaida} L ${xDiagonal} ${sy} H ${xEntrada}`,
+        d: caminho,
         feito: s.estudado,
       });
     });
@@ -1100,33 +1103,16 @@ export default function RoadmapDetalheClientPage() {
   const yPontaTronco = fimTronco + 36;
 
   // Posições dos elementos que flutuam sobre a tela (só em telas largas)
-  const topoAbaixoBanner = elementosFixos ? elementosFixos.topoNavbar + elementosFixos.alturaBanner : 0;
+  const topoAbaixoNavbar = elementosFixos ? elementosFixos.topoNavbar : 0;
   const metadeArea = elementosFixos ? elementosFixos.areaRolagem.width / 2 : 0;
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: COR_BG_PAGINA, overflowX: "clip" }}>
-      <div
-        ref={bannerSlotRef}
-        className="relative z-10"
-        style={{ height: elementosFixos ? elementosFixos.alturaBanner : undefined }}
-      >
+      <div className="relative z-10">
         <section
-          ref={bannerRef}
           data-banner=""
           className="relative border-b px-4 py-4 sm:px-6 lg:px-8"
-          style={{
-            backgroundColor: COR_BG_HEADER,
-            borderColor: COR_BORDA,
-            ...(elementosFixos
-              ? {
-                  position: "fixed" as const,
-                  top: elementosFixos.topoNavbar,
-                  left: elementosFixos.areaRolagem.left,
-                  width: elementosFixos.areaRolagem.width,
-                  zIndex: 10,
-                }
-              : {}),
-          }}
+          style={{ backgroundColor: COR_BG_HEADER, borderColor: COR_BORDA }}
         >
           <div className="mx-auto max-w-7xl 2xl:max-w-[90rem]">
             <div className="grid grid-cols-1 items-center gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-[minmax(18rem,1.4fr)_minmax(12rem,0.9fr)_minmax(16rem,1.2fr)_minmax(17rem,1.2fr)]">
@@ -1278,8 +1264,8 @@ export default function RoadmapDetalheClientPage() {
                     fill="none"
                     stroke={COR_LINHA}
                     strokeWidth={ESPESSURA_GALHO}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
+                    strokeLinecap="butt"
+                    strokeLinejoin="miter"
                   />
                   {fimConcluido !== null && (
                     <path
@@ -1287,8 +1273,8 @@ export default function RoadmapDetalheClientPage() {
                       fill="none"
                       stroke={COR_CONCLUIDO}
                       strokeWidth={ESPESSURA_GALHO}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      strokeLinecap="butt"
+                      strokeLinejoin="miter"
                       clipPath="url(#tronco-concluido)"
                     />
                   )}
@@ -1300,8 +1286,8 @@ export default function RoadmapDetalheClientPage() {
                       d={l.d}
                       fill="none"
                       strokeWidth={ESPESSURA_GALHO}
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
+                      strokeLinecap="butt"
+                      strokeLinejoin="miter"
                       stroke={l.feito ? COR_CONCLUIDO : COR_LINHA}
                     />
                   ))}
@@ -1355,10 +1341,12 @@ export default function RoadmapDetalheClientPage() {
                         key={s.id_subitem}
                         pos={posicoes[`s-${s.id_subitem}`]}
                         sub={s}
+                        larguraMax={layout.subW}
                         selecionado={selecao?.tipo === "subitem" && selecao.id === s.id_subitem}
                         onClick={() => setSelecao({ tipo: "subitem", id: s.id_subitem, idTopico: t.id_topico })}
                         onToggle={() => handleToggleSubitem(t.id_topico, s.id_subitem, !s.estudado)}
                         aoMedir={aoMedir}
+                        aoMedirLargura={aoMedirLarguraSub}
                       />
                     ))}
                   </div>
@@ -1375,7 +1363,7 @@ export default function RoadmapDetalheClientPage() {
           aria-hidden="true"
           className="pointer-events-none fixed z-[5] transition-opacity duration-200"
           style={{
-            top: topoAbaixoBanner,
+            top: topoAbaixoNavbar,
             bottom: 0,
             width: metadeArea,
             left: ladoPainel === "esq" ? elementosFixos.areaRolagem.left : elementosFixos.areaRolagem.left + metadeArea,
