@@ -2,6 +2,7 @@
 
 import { useState, useEffect } from "react";
 import type { CSSProperties, ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Link2, X, Plus, Pencil, Trash2 } from "lucide-react";
 import {
   listarRecursos,
@@ -61,15 +62,18 @@ function RecursosBadge({
         )}
       </button>
 
-      {modalAberto && (
-        <RecursoModal
-          tipo={tipo}
-          id={id}
-          readOnly={readOnly}
-          onClose={() => setModalAberto(false)}
-          onChange={carregar}
-        />
-      )}
+      {modalAberto && typeof document !== "undefined" ? (
+        createPortal(
+          <RecursoModal
+            tipo={tipo}
+            id={id}
+            readOnly={readOnly}
+            onClose={() => setModalAberto(false)}
+            onChange={carregar}
+          />,
+          document.body
+        )
+      ) : null}
     </>
   );
 }
@@ -163,10 +167,16 @@ function RecursoModal({
   };
 
   return (
-    <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50" onClick={onClose}>
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="recursos-modal-titulo"
+      className="fixed inset-0 bg-black/40 flex items-center justify-center z-50"
+      onClick={onClose}
+    >
       <div className="bg-white rounded-2xl px-6 py-6 w-full max-w-md" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold text-gray-900">Recursos</h2>
+          <h2 id="recursos-modal-titulo" className="text-lg font-bold text-gray-900">Recursos</h2>
           <button onClick={onClose} aria-label="Fechar" className="text-gray-400 hover:text-gray-700">
             <X size={18} />
           </button>
