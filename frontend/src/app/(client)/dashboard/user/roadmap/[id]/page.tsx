@@ -7,13 +7,13 @@ import { useParams } from "next/navigation";
 import {
   ArrowLeft,
   BookOpen,
+  Bookmark,
   Check,
   ChevronRight,
   Code,
   Database,
   MapPin,
   Pencil,
-  Plus,
   Rocket,
   ShieldCheck,
 } from "lucide-react";
@@ -1133,96 +1133,77 @@ export default function RoadmapDetalheClientPage() {
       <div className="relative z-10">
         <section
           data-banner=""
-          className="relative border-b px-4 py-4 sm:px-6 lg:px-8"
+          className="relative flex min-h-[112px] items-center border-b px-4 py-4 sm:px-6 lg:px-8 xl:pl-[0.8%] xl:pr-0"
           style={{ backgroundColor: COR_BG_HEADER, borderColor: COR_BORDA }}
         >
-          <div className="mx-auto max-w-7xl 2xl:max-w-[90rem]">
-            <div className="grid grid-cols-1 items-center gap-x-5 gap-y-4 sm:grid-cols-2 xl:grid-cols-[minmax(18rem,1.4fr)_minmax(12rem,0.9fr)_minmax(16rem,1.2fr)_minmax(17rem,1.2fr)]">
-              {/* Voltar e identificação da trilha */}
-              <div className="flex min-w-0 items-center gap-3">
-                <Link
-                  href="/dashboard/user/inicio"
-                  aria-label="Voltar aos roadmaps"
-                  title="Voltar aos roadmaps"
-                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition-colors hover:bg-white/70"
-                  style={{ color: COR_ACCENT, backgroundColor: "#fff3c4" }}
-                >
-                  <ArrowLeft size={21} />
-                </Link>
-                <span
-                  className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white shadow-md"
-                  style={{ backgroundColor: COR_ACCENT }}
-                >
-                  <IconeDaTrilha texto={textoIcone} tamanho={24} />
-                </span>
+          <div className="mx-auto w-full max-w-[1260px] xl:max-w-none">
+            <div className="grid grid-cols-1 items-center gap-4 lg:grid-cols-[minmax(0,1fr)_18rem] lg:gap-6 xl:grid-cols-[minmax(0,130fr)_minmax(0,18fr)_minmax(0,287fr)_minmax(0,46fr)_minmax(0,288fr)_minmax(0,47fr)_minmax(0,286fr)_minmax(0,167fr)] xl:gap-0">
+              {/* Voltar, marcador e identificação da trilha */}
+              <div className="flex min-w-0 items-center gap-4 xl:contents">
+                <div className="flex shrink-0 items-center gap-2 xl:col-start-1 xl:justify-center xl:gap-3">
+                  <Link
+                    href="/dashboard/user/inicio"
+                    aria-label="Voltar aos roadmaps"
+                    title="Voltar aos roadmaps"
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 transition-colors hover:bg-white/70"
+                    style={{ color: COR_ACCENT, borderColor: COR_ACCENT, backgroundColor: COR_BG_HEADER }}
+                  >
+                    <ArrowLeft size={18} />
+                  </Link>
+                  <button
+                    type="button"
+                    aria-label={roadmap.meta ? "Remover das metas" : "Adicionar às metas"}
+                    aria-pressed={Boolean(roadmap.meta)}
+                    disabled={metaAtualizando}
+                    onClick={handleAlternarMeta}
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 transition-colors disabled:cursor-wait disabled:opacity-60"
+                    style={{
+                      color: COR_ACCENT,
+                      borderColor: COR_ACCENT,
+                      backgroundColor: roadmap.meta ? "#fff3c4" : COR_BG_HEADER,
+                    }}
+                    title={roadmap.meta ? "Remover das metas" : "Adicionar às metas"}
+                  >
+                    {metaAtualizando ? (
+                      <span className="h-4 w-4 animate-pulse rounded-full border-2 border-current border-r-transparent" />
+                    ) : (
+                      <Bookmark size={15} fill={roadmap.meta ? "currentColor" : "none"} />
+                    )}
+                  </button>
+                </div>
 
-                <div className="min-w-0 flex-1">
+                <div className="min-w-0 max-w-[22rem] flex-1 xl:col-start-3 xl:max-w-none xl:px-1.5 xl:text-center">
                   <h1
                     title={roadmap.titulo}
-                    className="break-words text-xl font-bold leading-tight text-gray-900"
+                    className="truncate text-[22px] font-bold leading-tight text-gray-900"
                     style={{
-                      display: "-webkit-box",
-                      WebkitLineClamp: 2,
-                      WebkitBoxOrient: "vertical",
-                      overflow: "hidden",
+                      letterSpacing: "-0.02em",
                     }}
                   >
                     {roadmap.titulo}
                   </h1>
-                  <button
-                    type="button"
-                    aria-pressed={Boolean(roadmap.meta)}
-                    disabled={metaAtualizando}
-                    onClick={handleAlternarMeta}
-                    className={`mt-1 inline-flex max-w-full items-center gap-1.5 rounded-lg border px-2 py-1 text-xs font-medium text-gray-600 transition-colors disabled:cursor-wait disabled:opacity-60 ${
-                      roadmap.meta
-                        ? "border-[#d8c98f] bg-white/80 hover:bg-white"
-                        : "border-dashed border-[#d8c98f] bg-white/50 hover:bg-white"
-                    }`}
-                  >
-                    {roadmap.meta ? <Check size={14} className="shrink-0" /> : <Plus size={14} className="shrink-0" />}
-                    <span className="truncate">
-                      {metaAtualizando
-                        ? "Salvando..."
-                        : roadmap.meta
-                          ? "Remover das metas"
-                          : "Adicionar às metas"}
-                    </span>
-                  </button>
+                  {totalItens > 0 && (
+                    <div
+                      role="progressbar"
+                      aria-label="Progresso da trilha"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={percentual}
+                      className="mt-2 h-2.5 overflow-hidden rounded-full xl:mx-auto xl:h-3 xl:w-[83%]"
+                      style={{ backgroundColor: "#eedf9a" }}
+                    >
+                      <div
+                        className="h-full rounded-full transition-all duration-500"
+                        style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
+                      />
+                    </div>
+                  )}
                 </div>
               </div>
 
-              {/* Progresso */}
-              {totalItens > 0 ? (
-                <div className="min-w-0">
-                  <div className="mb-1 flex items-center justify-between text-xs text-gray-600">
-                    <span>Progresso</span>
-                    <span className="font-semibold" style={{ color: COR_ACCENT }}>
-                      {percentual}%
-                    </span>
-                  </div>
-                  <div
-                    role="progressbar"
-                    aria-label="Progresso da trilha"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={percentual}
-                    className="h-6 overflow-hidden rounded-full"
-                    style={{ backgroundColor: COR_BORDA }}
-                  >
-                    <div
-                      className="h-full rounded-full transition-all duration-500"
-                      style={{ width: `${percentual}%`, backgroundColor: COR_ACCENT }}
-                    />
-                  </div>
-                </div>
-              ) : (
-                <div aria-hidden="true" />
-              )}
-
               {/* Legenda */}
               <ul
-                className="flex w-full flex-wrap items-center justify-center gap-x-3 gap-y-1 rounded-full border bg-white/70 px-3 py-2 text-[11px] text-gray-700"
+                className="flex h-[46px] items-center justify-center gap-x-3 rounded-2xl border bg-white/75 px-4 text-xs whitespace-nowrap text-gray-700 xl:col-start-5"
                 style={{ borderColor: COR_BORDA }}
               >
                 <li className="flex items-center gap-1.5">
@@ -1244,14 +1225,14 @@ export default function RoadmapDetalheClientPage() {
                 <button
                   type="button"
                   onClick={continuarDeOndeParou}
-                  className="inline-flex w-full items-center justify-center gap-2 rounded-full px-4 py-2.5 text-sm font-semibold text-white shadow-md transition motion-safe:hover:-translate-y-0.5 hover:shadow-lg"
+                  className="inline-flex h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 text-sm font-semibold text-white shadow-md transition motion-safe:hover:-translate-y-0.5 hover:shadow-lg xl:col-start-7"
                   style={{ backgroundColor: COR_ACCENT }}
                 >
                   <Rocket size={15} />
                   Continuar de onde parou
                 </button>
               ) : (
-                <div aria-hidden="true" />
+                <div aria-hidden="true" className="xl:col-start-7" />
               )}
             </div>
           </div>
