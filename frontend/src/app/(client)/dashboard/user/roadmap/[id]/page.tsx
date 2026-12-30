@@ -25,7 +25,7 @@ import RecursosBadge from "@/components/RecursoModal";
 const COR_BG_PAGINA = "#fdf6e2";
 const COR_BG_HEADER = "#fbf1ce";
 const COR_BORDA = "#ecdfad";
-const COR_LINHA = "#afa37f"; // "madeira": troncos e galhos que ainda não foram percorridos
+const COR_LINHA = "#6f6f6d"; 
 const COR_ACCENT = "#0C0F4F";
 
 const COR_LAVANDA_BG = "#f4f2ff";
@@ -60,7 +60,7 @@ const GAP_Y = 28; // espaço vertical entre blocos do mesmo lado
 const PASSO_MIN = 84; // distância mínima entre tópicos consecutivos (zigue-zague)
 const LARGURA_MAX_ARVORE = 1600; // em telas muito largas a árvore para de crescer e fica centralizada
 const LARGURA_PAINEL = 416; // painel de detalhes (26rem)
-const ESPESSURA_GALHO = 4;
+const ESPESSURA_GALHO = 2;
 const AFASTAMENTO_NOS = 8;
 const TRECHO_HORIZONTAL_MINIMO = 8;
 const COMPRIMENTO_BARRA_SUB = 64;
@@ -98,15 +98,19 @@ function IconeDaTrilha({ texto, tamanho = 30 }: { texto: string; tamanho?: numbe
 }
 
 function estadoDoTopico(t: TopicoComProgresso, etapaAtualId: number | null): Estado {
-  if (t.estudado) return "concluido";
+  if (topicoConcluido(t)) return "concluido";
   if (t.id_topico === etapaAtualId) return "atual";
   return "disponivel";
 }
 
+function topicoConcluido(t: TopicoComProgresso): boolean {
+  return t.estudado && t.subitens.every((subitem) => subitem.estudado);
+}
+
 const ESTILO_ESTADO: Record<Estado, { borda: string; fundo: string }> = {
-  concluido: { borda: COR_CONCLUIDO, fundo: "#ecfdf5" },
-  atual: { borda: COR_SELECAO, fundo: COR_LAVANDA_BG },
-  disponivel: { borda: "#cbbd88", fundo: "#fffdf6" },
+  concluido: { borda: COR_CONCLUIDO, fundo: "#ffffff" },
+  atual: { borda: COR_SELECAO, fundo: "#ffffff" },
+  disponivel: { borda: "#818181", fundo: "#fffdf6" },
 };
 
 const limitar = (valor: number, min: number, max: number) => Math.min(max, Math.max(min, valor));
@@ -341,8 +345,10 @@ function NoTopico({
   const chave = `t-${topico.id_topico}`;
   const ref = useMedirAltura<HTMLButtonElement>(chave, aoMedir);
   const estilo = ESTILO_ESTADO[estado];
-  const total = topico.subitens.length;
-  const feitos = topico.subitens.filter((s) => s.estudado).length;
+  const total = topico.subitens.length + 1;
+  const feitos =
+    (topico.estudado ? 1 : 0) +
+    topico.subitens.filter((s) => s.estudado).length;
 
   return (
     <button
@@ -353,7 +359,7 @@ function NoTopico({
       onClick={onClick}
       aria-pressed={selecionado}
       title={topico.titulo}
-      className="absolute flex flex-col justify-center gap-1.5 rounded-xl border-4 px-4 py-3 text-left shadow-sm transition-shadow hover:shadow-md"
+      className="absolute flex flex-col justify-center gap-1.5 rounded-xl border-1 px-4 py-3 text-left shadow-sm transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
@@ -391,7 +397,7 @@ function NoTopico({
           </span>
           <span className="text-xs font-medium tabular-nums text-gray-700">
             {feitos}/{total}
-            <span className="sr-only"> subtópicos concluídos</span>
+            <span className="sr-only"> itens concluídos</span>
           </span>
         </span>
       ) : (
@@ -433,7 +439,7 @@ function NoSubtopico({
       ref={ref}
       id={`no-${chave}`}
       data-no=""
-      className="absolute flex items-center gap-0.5 rounded-xl border-3 px-2 transition-shadow hover:shadow-md"
+      className="absolute flex items-center gap-0.5 rounded-xl border-1 px-2 transition-shadow hover:shadow-md"
       style={{
         left: pos.x,
         top: pos.y,
@@ -441,8 +447,8 @@ function NoSubtopico({
         minWidth: 54,
         maxWidth: larguraMax,
         minHeight: 30,
-        borderColor: sub.estudado ? COR_CONCLUIDO : "#d9cfa5",
-        backgroundColor: sub.estudado ? "#ecfdf5" : "#fffdf6",
+        borderColor: sub.estudado ? COR_CONCLUIDO : "#818181",
+        backgroundColor: sub.estudado ? "#ffffff" : "#ffffff",
         boxShadow: selecionado ? ANEL_SELECAO : undefined,
       }}
     >
@@ -452,7 +458,7 @@ function NoSubtopico({
         aria-pressed={sub.estudado}
         aria-label={rotuloToggle}
         title={tituloToggle}
-        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-2 transition-colors"
+        className="flex h-3.5 w-3.5 shrink-0 items-center justify-center rounded-full border-1 transition-colors"
         style={{
           borderColor: sub.estudado ? COR_CONCLUIDO : "#6b7280",
           backgroundColor: sub.estudado ? COR_CONCLUIDO : "#ffffff",
@@ -663,7 +669,11 @@ function PainelDetalhe({
           <div className="flex shrink-0 items-center gap-2">
             <BotaoIcone
               ativo={topico.estudado}
-              rotulo={topico.estudado ? "Desmarcar etapa como concluída" : "Marcar etapa como concluída"}
+              rotulo={
+                topico.estudado
+                  ? "Desmarcar etapa como concluída"
+                  : "Marcar etapa como concluída"
+              }
               onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
             >
               <Check size={18} />
@@ -734,7 +744,7 @@ function PainelDetalhe({
   }
 
   // ----- Raiz (visão geral da trilha) -----
-  const etapasConcluidas = topicos.filter((t) => t.estudado).length;
+  const etapasConcluidas = topicos.filter((t) => topicoConcluido(t)).length;
   const totalSub = topicos.reduce((acc, t) => acc + t.subitens.length, 0);
   const subConcluidos = topicos.reduce((acc, t) => acc + t.subitens.filter((s) => s.estudado).length, 0);
 
@@ -939,7 +949,12 @@ export default function RoadmapDetalheClientPage() {
     setTopicos((prev) =>
       prev.map((t) =>
         t.id_topico === id_topico
-          ? { ...t, subitens: t.subitens.map((s) => (s.id_subitem === id_subitem ? { ...s, estudado } : s)) }
+          ? {
+              ...t,
+              subitens: t.subitens.map((subitem) =>
+                subitem.id_subitem === id_subitem ? { ...subitem, estudado } : subitem
+              ),
+            }
           : t
       )
     );
@@ -949,7 +964,14 @@ export default function RoadmapDetalheClientPage() {
       setTopicos((prev) =>
         prev.map((t) =>
           t.id_topico === id_topico
-            ? { ...t, subitens: t.subitens.map((s) => (s.id_subitem === id_subitem ? { ...s, estudado: !estudado } : s)) }
+            ? {
+                ...t,
+                subitens: t.subitens.map((subitem) =>
+                  subitem.id_subitem === id_subitem
+                    ? { ...subitem, estudado: !estudado }
+                    : subitem
+                ),
+              }
             : t
         )
       );
@@ -984,7 +1006,7 @@ export default function RoadmapDetalheClientPage() {
   const percentual = totalItens > 0 ? Math.round((itensConcluidos / totalItens) * 100) : 0;
 
   // A etapa atual é a primeira que ainda não foi concluída
-  const etapaAtualId = topicos.find((t) => !t.estudado)?.id_topico ?? null;
+  const etapaAtualId = topicos.find((t) => !topicoConcluido(t))?.id_topico ?? null;
 
   const continuarDeOndeParou = () => {
     if (etapaAtualId === null) return;
@@ -1048,7 +1070,7 @@ export default function RoadmapDetalheClientPage() {
     ligacoes.push({
       chave: `tr-t-${t.id_topico}`,
       d: `M ${xInicio} ${cy} H ${xTopico}`,
-      feito: t.estudado,
+      feito: topicoConcluido(t),
     });
 
     const subitens = t.subitens.flatMap((s) => {
@@ -1077,7 +1099,7 @@ export default function RoadmapDetalheClientPage() {
       ligacoes.push({
         chave: `t-s-ramo-${t.id_topico}`,
         d: `M ${xSaida} ${cy} H ${xJuncao}`,
-        feito: t.estudado,
+        feito: topicoConcluido(t),
       });
     }
 
@@ -1097,7 +1119,7 @@ export default function RoadmapDetalheClientPage() {
   ligacoes.sort((a, b) => Number(a.feito) - Number(b.feito));
 
   // Tronco: madeira até o fim e verde até o último tópico concluído
-  const concluidos = topicos.filter((t) => t.estudado).map((t) => centros[t.id_topico]);
+  const concluidos = topicos.filter((t) => topicoConcluido(t)).map((t) => centros[t.id_topico]);
   const fimConcluido = concluidos.length > 0 ? Math.max(...concluidos) : null;
 
   const yPontaTronco = fimTronco + 36;
