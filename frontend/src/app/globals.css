@@ -27,3 +27,48 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+
+/* ========================================
+   CODEMAP — SCROLLBAR GLOBAL
+======================================== */
+
+:root {
+  --scrollbar-track: #F1EEFF;
+  --scrollbar-thumb: #B8B2E8;
+  --scrollbar-thumb-hover: #8580C8;
+}
+
+/* Firefox e navegadores compatíveis */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb)
+                   var(--scrollbar-track);
+}
+
+/* Chrome, Edge, Safari e derivados */
+*::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+*::-webkit-scrollbar-track {
+  background: var(--scrollbar-track);
+  border-radius: 20px;
+}
+
+*::-webkit-scrollbar-thumb {
+  background-color: var(--scrollbar-thumb);
+  border-radius: 20px;
+
+  /* Cria um pequeno afastamento visual */
+  border: 2px solid var(--scrollbar-track);
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background-color: var(--scrollbar-thumb-hover);
+}
+
+*::-webkit-scrollbar-corner {
+  background: transparent;
+}

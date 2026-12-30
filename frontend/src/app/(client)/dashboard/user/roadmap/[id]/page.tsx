@@ -1,4 +1,3 @@
-// frontend/src/app/(client)/dashboard/user/roadmap/[id]/page.tsx
 "use client";
 
 import { useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
@@ -12,15 +11,20 @@ import {
   ChevronRight,
   Code,
   Database,
+  ExternalLink,
+  FileText,
+  Link2,
+  Video,
   MapPin,
   Pencil,
   Rocket,
   ShieldCheck,
+  X,
 } from "lucide-react";
 import { adicionarMeta, buscarRoadmap, removerMeta, Roadmap } from "@/service/roadmap-service";
 import { listarTopicosComProgresso, TopicoComProgresso } from "@/service/topico-service";
 import { alternarProgressoTopico, alternarProgressoSubitem } from "@/service/progresso-service";
-import RecursosBadge from "@/components/RecursoModal";
+import { listarRecursos, type Recurso, type TipoItem } from "@/service/recurso-service";
 
 const COR_BG_PAGINA = "#fdf6e2";
 const COR_BG_HEADER = "#fbf1ce";
@@ -59,7 +63,8 @@ const GAP_SUB = 160; // tópico -> subtópicos (mínimo; deixa espaço para abri
 const GAP_Y = 28; // espaço vertical entre blocos do mesmo lado
 const PASSO_MIN = 84; // distância mínima entre tópicos consecutivos (zigue-zague)
 const LARGURA_MAX_ARVORE = 1600; // em telas muito largas a árvore para de crescer e fica centralizada
-const LARGURA_PAINEL = 416; // painel de detalhes (26rem)
+const LARGURA_PAINEL = 680; // largura máxima do drawer em telas grandes
+const MARGEM_PAINEL = 24;
 const ESPESSURA_GALHO = 2;
 const AFASTAMENTO_NOS = 8;
 const TRECHO_HORIZONTAL_MINIMO = 8;
@@ -502,27 +507,154 @@ function Etiqueta({ children }: { children: React.ReactNode }) {
   );
 }
 
-function SecaoResumo({ texto }: { texto?: string | null }) {
+function SecaoResumo({
+  texto,
+  titulo = "Sobre este assunto",
+}: {
+  texto?: string | null;
+  titulo?: string;
+}) {
   if (!texto) return null;
+
   return (
-    <p className="whitespace-pre-line text-sm leading-snug text-[#0c0f4f]">{texto}</p>
+    <section
+      className="mt-6 rounded-2xl border p-5"
+      style={{
+        backgroundColor: "#eeebff",
+        borderColor: COR_LAVANDA_BORDA,
+      }}
+    >
+      <h4
+        className="mb-2 flex items-center gap-2 text-base font-bold"
+        style={{ color: COR_ACCENT }}
+      >
+        <BookOpen size={19} />
+        {titulo}
+      </h4>
+      <p className="whitespace-pre-line text-sm leading-relaxed text-[#0c0f4f]">
+        {texto}
+      </p>
+    </section>
   );
 }
 
-// Recursos são o foco da página: o cartão é o único em azul-marinho do painel
-function SecaoRecursos({ tipo, id }: { tipo: "topico" | "subitem"; id: number }) {
+// Recursos aparecem diretamente no drawer, sem exigir a abertura de um modal.
+function SecaoRecursos({ tipo, id }: { tipo: TipoItem; id: number }) {
+  const [recursos, setRecursos] = useState<Recurso[]>([]);
+  const [carregando, setCarregando] = useState(true);
+  const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    let ativo = true;
+    setCarregando(true);
+    setErro(null);
+
+    listarRecursos(tipo, id)
+      .then((dados) => {
+        if (ativo) setRecursos(dados);
+      })
+      .catch(() => {
+        if (ativo) setErro("Não foi possível carregar os recursos.");
+      })
+      .finally(() => {
+        if (ativo) setCarregando(false);
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [tipo, id]);
+
+  const obterIcone = (label: string, url: string) => {
+    const texto = `${label} ${url}`.toLowerCase();
+
+    if (/youtube|youtu\\.be|vídeo|video|aula|palestra/.test(texto)) {
+      return <Video size={19} />;
+    }
+    if (/artigo|blog|texto|post/.test(texto)) {
+      return <FileText size={19} />;
+    }
+    if (/documentação|documentacao|docs|manual|referência|referencia/.test(texto)) {
+      return <BookOpen size={19} />;
+    }
+    if (/exercício|exercicio|prática|pratica|desafio|github/.test(texto)) {
+      return <Code size={19} />;
+    }
+    return <Link2 size={19} />;
+  };
+
   return (
-    <RecursosBadge
-      key={`${tipo}-${id}`}
-      tipo={tipo}
-      id={id}
-      readOnly
-      className="flex min-h-16 w-full items-center gap-3 rounded-xl border px-3 py-3 text-left text-sm font-semibold text-white transition-opacity hover:opacity-90"
-      style={{ backgroundColor: COR_ACCENT, borderColor: COR_ACCENT }}
-    >
-      <BookOpen size={26} className="shrink-0 text-white" />
-      <span>Recursos para aprender</span>
-    </RecursosBadge>
+    <section className="mt-7">
+      <div className="mb-3 flex items-center justify-between gap-3">
+        <div>
+          <h4 className="text-base font-bold" style={{ color: COR_ACCENT }}>
+            Recursos para aprender
+          </h4>
+          <p className="mt-1 text-xs text-gray-500">
+            Materiais para aprofundar seus estudos.
+          </p>
+        </div>
+        {!carregando && recursos.length > 0 && (
+          <span className="shrink-0 rounded-full bg-indigo-50 px-2.5 py-1 text-xs font-semibold text-indigo-700">
+            {recursos.length} {recursos.length === 1 ? "recurso" : "recursos"}
+          </span>
+        )}
+      </div>
+
+      {carregando ? (
+        <div className="rounded-xl border p-4 text-sm text-gray-500"
+          style={{ borderColor: COR_LAVANDA_BORDA, backgroundColor: "#ffffff" }}>
+          Carregando recursos...
+        </div>
+      ) : erro ? (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+          {erro}
+        </div>
+      ) : recursos.length === 0 ? (
+        <div
+          className="rounded-xl border border-dashed p-5 text-sm text-gray-500"
+          style={{ borderColor: COR_LAVANDA_BORDA, backgroundColor: "#ffffff" }}
+        >
+          Ainda não há recursos cadastrados para este conteúdo.
+        </div>
+      ) : (
+        <ul className="flex flex-col gap-2.5">
+          {recursos.map((recurso) => (
+            <li key={recurso.id_recurso}>
+              <a
+                href={recurso.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="group flex items-center gap-3 rounded-xl border bg-white p-3.5 transition-all hover:border-[#8f89e0] hover:bg-[#fbfaff] hover:shadow-sm"
+                style={{ borderColor: "#dedbed" }}
+              >
+                <span
+                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                  style={{ color: COR_ACCENT, backgroundColor: "#eeebff" }}
+                >
+                  {obterIcone(recurso.label, recurso.url)}
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block truncate text-sm font-semibold text-[#0c0f4f]">
+                    {recurso.label}
+                  </span>
+                  <span className="mt-1 block truncate text-xs text-gray-500">
+                    {recurso.url}
+                  </span>
+                  <span className="mt-1.5 inline-flex items-center gap-1 text-xs font-semibold text-indigo-700">
+                    Acessar recurso <ExternalLink size={12} />
+                  </span>
+                </span>
+                <ExternalLink
+                  size={17}
+                  className="shrink-0 text-gray-400 transition-colors group-hover:text-[#0c0f4f]"
+                />
+              </a>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
@@ -530,11 +662,17 @@ function SecaoAnotar({ titulo, rotulo }: { titulo: string; rotulo: string }) {
   return (
     <Link
       href={`${ROTA_CADERNOS}?assunto=${encodeURIComponent(titulo)}`}
-      className="flex min-h-16 items-center gap-3 rounded-xl border bg-white px-3 py-3 text-xs font-semibold leading-tight text-gray-800 transition-colors hover:bg-gray-50"
-      style={{ borderColor: "#d1d1d1" }}
+      className="flex w-full items-center gap-4 rounded-2xl border bg-white p-5 text-left transition-all hover:bg-gray-50 hover:shadow-sm"
+      style={{ borderColor: "#d8d5e8" }}
     >
-      <Pencil size={24} className="shrink-0 text-black" />
-      {rotulo}
+      <Pencil size={27} className="shrink-0 text-[#0c0f4f]" />
+      <span className="min-w-0 flex-1">
+        <span className="block text-base font-bold text-[#0c0f4f]">Minhas anotações</span>
+        <span className="mt-1 block text-xs font-normal text-gray-600">
+          {rotulo}. Registre o que aprendeu.
+        </span>
+      </span>
+      <ChevronRight size={20} className="shrink-0 text-[#0c0f4f]" />
     </Link>
   );
 }
@@ -605,45 +743,51 @@ function PainelDetalhe({
     const proximo = topico.subitens[idxSub + 1];
     return (
       <div>
-        {/* Linha de cima: caminho à esquerda, ações em ícone à direita */}
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => onSelecionar({ tipo: "topico", id: topico.id_topico })}
-            className="inline-flex items-center gap-1 pt-2 text-left text-xs text-gray-600 hover:text-gray-900"
+            className="inline-flex min-w-0 items-center gap-1 text-left text-xs text-gray-600 hover:text-gray-900"
           >
-            Etapa {idxTopico + 1}: {topico.titulo}
+            <span className="truncate">Etapa {idxTopico + 1}: {topico.titulo}</span>
             <ChevronRight size={12} className="shrink-0" />
           </button>
-
-          <div className="flex shrink-0 items-center gap-2">
-            <BotaoIcone
-              ativo={sub.estudado}
-              rotulo={sub.estudado ? "Desmarcar subtópico como concluído" : "Marcar subtópico como concluído"}
-              onClick={() => onToggleSubitem(topico.id_topico, sub.id_subitem, !sub.estudado)}
-            >
-              <Check size={18} />
-            </BotaoIcone>
-            {proximo && (
-              <BotaoIcone
-                rotulo="Ir para o próximo subtópico"
-                onClick={() =>
-                  onSelecionar({ tipo: "subitem", id: proximo.id_subitem, idTopico: topico.id_topico })
-                }
-              >
-                <ChevronRight size={18} />
-              </BotaoIcone>
-            )}
-          </div>
         </div>
 
-        <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
-          {sub.titulo}
-        </h3>
+        <div className="mt-5 flex items-start justify-between gap-4">
+          <h3 className="min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight" style={{ color: COR_ACCENT }}>
+            {sub.titulo}
+          </h3>
+          <button
+            type="button"
+            onClick={() => onToggleSubitem(topico.id_topico, sub.id_subitem, !sub.estudado)}
+            aria-label={sub.estudado ? "Desmarcar subtópico como concluído" : "Marcar subtópico como concluído"}
+            aria-pressed={sub.estudado}
+            title={sub.estudado ? "Concluído — clique para desfazer" : "Marcar como concluído"}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 bg-white transition-all hover:scale-105"
+            style={{
+              borderColor: sub.estudado ? COR_CONCLUIDO : "#858585",
+              color: sub.estudado ? "#ffffff" : "#626262",
+              backgroundColor: sub.estudado ? COR_CONCLUIDO : "#ffffff",
+            }}
+          >
+            <Check size={18} />
+          </button>
+          {proximo && (
+            <BotaoIcone
+              rotulo="Ir para o próximo subtópico"
+              onClick={() =>
+                onSelecionar({ tipo: "subitem", id: proximo.id_subitem, idTopico: topico.id_topico })
+              }
+            >
+              <ChevronRight size={18} />
+            </BotaoIcone>
+          )}
+        </div>
 
         <SecaoResumo texto={sub.descricao} />
 
-        <div className="mt-5 flex flex-col gap-4">
+        <div className="mt-7 flex flex-col gap-6">
           <SecaoRecursos tipo="subitem" id={sub.id_subitem} />
           <SecaoAnotar titulo={sub.titulo} rotulo="Anotar sobre este subtópico" />
         </div>
@@ -658,44 +802,46 @@ function PainelDetalhe({
     const feitos = topico.subitens.filter((s) => s.estudado).length;
     return (
       <div>
-        <div className="flex items-start justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2 pt-1">
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-gray-700">Etapa {idxTopico + 1}</span>
-            <span aria-hidden="true" className="text-xs text-gray-400">
-              ·
-            </span>
+            <span aria-hidden="true" className="text-xs text-gray-400">·</span>
             <BadgeStatus estado={estado} />
-          </div>
-          <div className="flex shrink-0 items-center gap-2">
-            <BotaoIcone
-              ativo={topico.estudado}
-              rotulo={
-                topico.estudado
-                  ? "Desmarcar etapa como concluída"
-                  : "Marcar etapa como concluída"
-              }
-              onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
-            >
-              <Check size={18} />
-            </BotaoIcone>
-            {proximoTopico && (
-              <BotaoIcone
-                rotulo={`Ir para a etapa ${idxTopico + 2}: ${proximoTopico.titulo}`}
-                onClick={() => onSelecionar({ tipo: "topico", id: proximoTopico.id_topico })}
-              >
-                <ChevronRight size={18} />
-              </BotaoIcone>
-            )}
           </div>
         </div>
 
-        <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
-          {topico.titulo}
-        </h3>
+        <div className="mt-5 flex items-start justify-between gap-4">
+          <h3 className="min-w-0 flex-1 text-2xl font-bold leading-tight tracking-tight" style={{ color: COR_ACCENT }}>
+            {topico.titulo}
+          </h3>
+          <button
+            type="button"
+            onClick={() => onToggleTopico(topico.id_topico, !topico.estudado)}
+            aria-label={topico.estudado ? "Desmarcar etapa como concluída" : "Marcar etapa como concluída"}
+            aria-pressed={topico.estudado}
+            title={topico.estudado ? "Concluído — clique para desfazer" : "Marcar como concluído"}
+            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border-2 bg-white transition-all hover:scale-105"
+            style={{
+              borderColor: topico.estudado ? COR_CONCLUIDO : "#858585",
+              color: topico.estudado ? "#ffffff" : "#626262",
+              backgroundColor: topico.estudado ? COR_CONCLUIDO : "#ffffff",
+            }}
+          >
+            <Check size={18} />
+          </button>
+          {proximoTopico && (
+            <BotaoIcone
+              rotulo={`Ir para a etapa ${idxTopico + 2}: ${proximoTopico.titulo}`}
+              onClick={() => onSelecionar({ tipo: "topico", id: proximoTopico.id_topico })}
+            >
+              <ChevronRight size={18} />
+            </BotaoIcone>
+          )}
+        </div>
 
         <SecaoResumo texto={topico.descricao} />
 
-        <div className="mt-5 flex flex-col gap-4">
+        <div className="mt-7 flex flex-col gap-6">
           <SecaoRecursos tipo="topico" id={topico.id_topico} />
 
           {topico.subitens.length > 0 && (
@@ -751,11 +897,11 @@ function PainelDetalhe({
   return (
     <div>
       <Etiqueta>Trilha</Etiqueta>
-      <h3 className="mt-3 text-xl font-bold leading-snug" style={{ color: COR_ACCENT }}>
+      <h3 className="mt-4 text-2xl font-bold leading-tight tracking-tight" style={{ color: COR_ACCENT }}>
         {roadmap.titulo}
       </h3>
 
-      <SecaoResumo texto={roadmap.descricao} />
+      <SecaoResumo texto={roadmap.descricao} titulo="Sobre esta trilha" />
 
       <dl className="mt-4 space-y-1.5 text-sm text-gray-600">
         <div className="flex justify-between">
@@ -1124,9 +1270,19 @@ export default function RoadmapDetalheClientPage() {
 
   const yPontaTronco = fimTronco + 36;
 
-  // Posições dos elementos que flutuam sobre a tela (só em telas largas)
+  // Posições e dimensões dos elementos flutuantes (só em telas largas)
   const topoAbaixoNavbar = elementosFixos ? elementosFixos.topoNavbar : 0;
   const metadeArea = elementosFixos ? elementosFixos.areaRolagem.width / 2 : 0;
+  const larguraPainel = elementosFixos
+    ? Math.min(
+        LARGURA_PAINEL,
+        elementosFixos.areaRolagem.width * 0.45,
+        elementosFixos.areaRolagem.width - MARGEM_PAINEL * 2
+      )
+    : 0;
+  const topoPainel = elementosFixos
+    ? Math.max(elementosFixos.topoNavbar + 20, 24)
+    : 24;
 
   return (
     <div className="relative min-h-screen" style={{ backgroundColor: COR_BG_PAGINA, overflowX: "clip" }}>
@@ -1145,7 +1301,7 @@ export default function RoadmapDetalheClientPage() {
                     href="/dashboard/user/inicio"
                     aria-label="Voltar aos roadmaps"
                     title="Voltar aos roadmaps"
-                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 transition-colors hover:bg-white/70"
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border transition-colors hover:bg-white/70"
                     style={{ color: COR_ACCENT, borderColor: COR_ACCENT, backgroundColor: COR_BG_HEADER }}
                   >
                     <ArrowLeft size={18} />
@@ -1156,7 +1312,7 @@ export default function RoadmapDetalheClientPage() {
                     aria-pressed={Boolean(roadmap.meta)}
                     disabled={metaAtualizando}
                     onClick={handleAlternarMeta}
-                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border-2 transition-colors disabled:cursor-wait disabled:opacity-60"
+                    className="flex h-[30px] w-[30px] items-center justify-center rounded-full border transition-colors disabled:cursor-wait disabled:opacity-60"
                     style={{
                       color: COR_ACCENT,
                       borderColor: COR_ACCENT,
@@ -1175,7 +1331,7 @@ export default function RoadmapDetalheClientPage() {
                 <div className="min-w-0 max-w-[22rem] flex-1 xl:col-start-3 xl:max-w-none xl:px-1.5 xl:text-center">
                   <h1
                     title={roadmap.titulo}
-                    className="truncate text-[22px] font-bold leading-tight text-gray-900"
+                    className="whitespace-normal break-words text-[22px] font-bold leading-tight text-gray-900"
                     style={{
                       letterSpacing: "-0.02em",
                     }}
@@ -1381,7 +1537,7 @@ export default function RoadmapDetalheClientPage() {
         />
       )}
 
-      {/* Painel de detalhes: no lado oposto ao do nó (gaveta embaixo em telas menores) */}
+      {/* Drawer de detalhes: abre no lado oposto ao nó selecionado */}
       {selecao && (
         <aside
           data-painel=""
@@ -1389,27 +1545,50 @@ export default function RoadmapDetalheClientPage() {
           aria-label="Detalhes do item selecionado"
           className={
             elementosFixos
-              ? "fixed z-10 flex flex-col overflow-hidden rounded-2xl border-2 p-5 shadow-xl"
-              : "fixed inset-x-0 bottom-0 z-30 flex max-h-[65vh] flex-col overflow-hidden rounded-t-2xl border-2 p-5 shadow-2xl"
+              ? "fixed z-40 flex flex-col overflow-hidden rounded-2xl border-2 shadow-2xl"
+              : "fixed inset-x-0 bottom-0 z-40 flex max-h-[80dvh] flex-col overflow-hidden rounded-t-2xl border-2 shadow-2xl"
           }
           style={{
             borderColor: COR_SELECAO,
             backgroundColor: COR_LAVANDA_BG,
             ...(elementosFixos
               ? {
-                  top: "50%",
-                  transform: "translateY(-50%)",
-                  width: LARGURA_PAINEL,
+                  top: topoPainel,
+                  bottom: 24,
+                  width: larguraPainel,
                   left:
                     ladoPainel === "esq"
-                      ? elementosFixos.areaRolagem.left + 96
-                      : elementosFixos.areaRolagem.left + elementosFixos.areaRolagem.width - LARGURA_PAINEL - 96,
-                  maxHeight: "calc(100vh - 128px)",
+                      ? elementosFixos.areaRolagem.left + MARGEM_PAINEL
+                      : elementosFixos.areaRolagem.left +
+                        elementosFixos.areaRolagem.width -
+                        larguraPainel -
+                        MARGEM_PAINEL,
                 }
               : {}),
           }}
         >
-          <div className="min-h-0 flex-1 overflow-y-auto">
+          {/* Cabeçalho fixo do drawer */}
+          <div
+            className="flex shrink-0 items-center justify-between border-b px-6 py-4"
+            style={{ borderColor: COR_LAVANDA_BORDA }}
+          >
+            <span className="text-xs font-semibold tracking-wide text-gray-500">
+              DETALHES DO CONTEÚDO
+            </span>
+            <button
+              type="button"
+              onClick={() => setSelecao(null)}
+              aria-label="Fechar painel"
+              title="Fechar painel"
+              className="flex h-9 w-9 items-center justify-center rounded-full border transition-colors hover:bg-white"
+              style={{ color: COR_ACCENT, borderColor: COR_LAVANDA_BORDA }}
+            >
+              <X size={19} />
+            </button>
+          </div>
+
+          {/* Conteúdo rolável */}
+          <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-6 md:p-8">
             <PainelDetalhe
               selecao={selecao}
               roadmap={roadmap}
